@@ -123,7 +123,7 @@ jobs:
   deploy-config:
     name: Cấu hình triển khai — shellcheck, Caddyfile, compose
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -150,6 +150,15 @@ jobs:
         run: |
           cp env.example .env
           BACKEND_IMAGE=x FRONTEND_IMAGE=y IMAGE_TAG=ci docker compose -f compose.yml --profile offsite config --quiet
+
+      # Môi trường chạy trên máy dev (docker-compose.yml ở thư mục gốc): bắt sớm
+      # trường hợp một image bên ngoài biến mất, như MinIO bị xoá khỏi Docker Hub.
+      - name: docker-compose.yml (máy dev) hợp lệ và kho ảnh s3rver build được
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml build minio
+          docker compose -f docker-compose.yml pull postgres
 
   # ───────────────────────────────────────────────────────────────────────────
   # Chỉ ở Pull Request: build thử image (không đẩy) để bắt lỗi Dockerfile sớm.
