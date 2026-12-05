@@ -321,6 +321,60 @@ async function main() {
     .body?.data?.find((t) => t.id === freeTable.id);
   check('Bàn trống lại sau khi dọn', afterClear?.state === 'empty');
 
+  // ─── J. "Đơn của tôi" hiện đủ món trên bàn ───────────────────────────────
+  // Món nhân viên nhập và món khách khác (điện thoại khác) gọi không thuộc lượt
+  // gửi nào của phiên này — trước đây khách không thấy, tổng tiền thấp hơn hoá đơn.
+  section('J. Khách thấy món nhân viên nhập và món khách khác gọi');
+
+  const sessA = await api('POST', `/api/public/session/${freeTable.qr_slug}`, { body: { display_name: 'Khách A' } });
+  const sessB = await api('POST', `/api/public/session/${freeTable.qr_slug}`, { body: { display_name: 'Khách B' } });
+  const tokenA = sessA.body?.data?.token;
+  const tokenB = sessB.body?.data?.token;
+  check('Hai khách mở được hai phiên trên cùng bàn', Boolean(tokenA && tokenB));
+
+  const sharedOrder = await api('POST', '/api/orders', {
+    token: waiter.token,
+    body: { table_id: freeTable.id, items: [{ menu_item_id: dish1.id, quantity: 2 }] },
+  });
+  check('Phục vụ mở đơn cho bàn', sharedOrder.status === 201, JSON.stringify(sharedOrder.body).slice(0, 150));
+
+  const subA = await api('POST', '/api/public/orders',
+    { guestToken: tokenA, body: { items: [{ menu_item_id: dish2.id, quantity: 1 }] } });
+  const subB = await api('POST', '/api/public/orders',
+    { guestToken: tokenB, body: { items: [{ menu_item_id: dish3.id, quantity: 1 }] } });
+  check('Khách A và khách B cùng gửi món', subA.status === 201 && subB.status === 201,
+    `A ${subA.status}, B ${subB.status}: ${JSON.stringify(subB.body).slice(0, 150)}`);
+
+  const histA = (await api('GET', '/api/public/orders', { guestToken: tokenA })).body?.data;
+  const others = histA?.table_order?.other_items || [];
+  check('Lịch sử của khách A chỉ gồm lượt gửi của A', histA?.summary?.request_count === 1,
+    `nhận ${histA?.summary?.request_count}`);
+  check('Khách A thấy món nhân viên nhập',
+    others.some((i) => i.source === 'staff' && i.item_name === dish1.name && i.quantity === 2 && i.status === 'confirmed'),
+    JSON.stringify(others).slice(0, 200));
+  check('Khách A thấy món khách B gọi (đang chờ duyệt)',
+    others.some((i) => i.source === 'qr' && i.item_name === dish3.name && i.status === 'pending_confirm'),
+    JSON.stringify(others).slice(0, 200));
+  check('Món của chính khách A không bị lặp trong phần món khác',
+    others.length === 2, `nhận ${others.length} món khác`);
+  check('Món khác chỉ lộ tên, số lượng, trạng thái, nguồn',
+    others.every((i) => Object.keys(i).sort().join() === 'item_name,quantity,source,status'));
+
+  const staffView = (await api('GET', `/api/orders/by-table/${freeTable.id}`, { token: cashier.token })).body?.data;
+  check('Tổng cả bàn khớp đơn do server tính (chưa tính món chờ duyệt)',
+    histA?.table_order?.total_amount === staffView?.total_amount && staffView?.total_amount === dish1.price * 2,
+    `khách thấy ${histA?.table_order?.total_amount}, đơn ${staffView?.total_amount}`);
+
+  await api('POST', `/api/orders/guest-requests/${subA.body?.data?.request_id}/review`,
+    { token: cashier.token, body: { approve: true } });
+  const histA2 = (await api('GET', '/api/public/orders', { guestToken: tokenA })).body?.data;
+  check('Tổng cả bàn cập nhật sau khi duyệt món của khách A',
+    histA2?.table_order?.total_amount === dish1.price * 2 + dish2.price,
+    `nhận ${histA2?.table_order?.total_amount}`);
+
+  await api('POST', `/api/orders/clear-table/${freeTable.id}`,
+    { token: cashier.token, body: { reason: 'e2e dọn bàn' } });
+
   finish();
 }
 
