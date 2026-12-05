@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, UtensilsCrossed, Grid3x3,
-  Receipt, History, LogOut, Menu as MenuIcon, X, Utensils,
+  Receipt, History, LogOut, Menu as MenuIcon, X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useConfirm } from './Confirm';
@@ -49,9 +49,7 @@ export default function AdminShell() {
       }>
         <div className="px-5 py-4 border-b border-border-soft flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-primary text-white flex items-center justify-center">
-              <Utensils className="w-5 h-5" />
-            </div>
+            <img src="/icon-192.png" alt="" className="w-9 h-9 rounded-lg" />
             <div>
               <div className="font-bold text-on-surface">RestoManager</div>
               <div className="text-xs text-muted">Admin Panel</div>
@@ -125,7 +123,10 @@ export default function AdminShell() {
           >
             <MenuIcon className="w-6 h-6" />
           </button>
-          <div className="font-bold text-on-surface">RestoManager Admin</div>
+          <div className="flex items-center gap-2">
+            <img src="/icon-192.png" alt="" className="w-7 h-7 rounded-lg" />
+            <span className="font-bold text-on-surface">RestoManager Admin</span>
+          </div>
           <div className="w-6" />
         </header>
 

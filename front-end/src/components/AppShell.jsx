@@ -5,7 +5,7 @@
 // =============================================================================
 import React from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
-import { LayoutGrid, Receipt, BarChart3, User, Utensils, LogOut, BellRing } from 'lucide-react';
+import { LayoutGrid, Receipt, BarChart3, User, LogOut, BellRing } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useConfirm } from './Confirm';
 import { useToast } from './Toast';
@@ -47,7 +47,7 @@ export default function AppShell() {
       {/* Top bar */}
       <header className="bg-white border-b border-border-soft px-4 py-3 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-2">
-          <Utensils className="w-5 h-5 text-primary" />
+          <img src="/icon-192.png" alt="" className="w-7 h-7 rounded-lg" />
           <span className="font-bold text-on-surface">RestoManager</span>
           <span className="text-xs text-muted ml-2">· {user?.full_name || user?.username}</span>
         </div>
