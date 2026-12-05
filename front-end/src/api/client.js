@@ -42,6 +42,16 @@ export const AuthEvents = {
   emit(ev, p) { (_listeners[ev] || []).forEach(fn => { try { fn(p); } catch (_) {} }); },
 };
 
+// Sơ đồ bàn: API v3 trả state / current_amount / minutes_occupied / current_order_id,
+// còn các màn hình (CashierTables, WaiterTables, TableContextMenu, CashierDetail)
+// đọc status / spent / mins / open_order_id. Chuyển đổi tại đây để mọi nơi
+// gọi listTables đều nhận đúng tên trường (T12-H1).
+export const toTableVM = (t) => ({ ...t,
+  status: t.is_active === false ? 'inactive'
+        : t.state === 'awaiting_payment' ? 'pay'
+        : ['ordering', 'serving'].includes(t.state) ? 'busy' : 'empty',
+  spent: t.current_amount, mins: t.minutes_occupied, open_order_id: t.current_order_id });
+
 let _refreshing = null;
 async function _doRefresh() {
   if (_refreshing) return _refreshing;
@@ -154,7 +164,7 @@ export const Api = {
   deleteMenuItem:  (id)           => request('/menu/' + id,    { method: 'DELETE' }),
 
   // ─── Tables ──────────────────────────────────────────────────────────
-  listTables:    (q)       => request('/tables', { query: q }),
+  listTables:    async (q) => ((await request('/tables', { query: q })) || []).map(toTableVM),
   createTable:   (data)    => request('/tables', { method: 'POST', body: data }),
   updateTable:   (id, d)   => request('/tables/' + id, { method: 'PUT', body: d }),
   deleteTable:   (id)      => request('/tables/' + id, { method: 'DELETE' }),
