@@ -23,8 +23,10 @@ async function checkout(orderId, input, cashier) {
   domain.assertValidPaymentMethod(input.payment_method);
 
   const invoice = await db.transaction(async (client) => {
-    // 1) Nạp đơn trong transaction để không ai sửa giữa chừng
-    const order = await ordering.getOrderRaw(orderId, client);
+    // 1) Nạp đơn VÀ KHOÁ dòng đơn (SELECT … FOR UPDATE) để không ai thêm/sửa/xoá
+    //    món hay huỷ đơn giữa lúc đọc món và lúc đóng đơn. Nếu thao tác khác đang
+    //    giữ đơn, thanh toán chờ nó commit rồi đọc dữ liệu mới (lỗi T12-C1).
+    const order = await ordering.getOrderForUpdate(orderId, client);
     if (!order) throw AppError.notFound('Đơn hàng không tồn tại');
 
     const existing = await repo.findByOrderId(orderId, client);

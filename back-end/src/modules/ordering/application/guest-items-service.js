@@ -63,7 +63,10 @@ async function submitGuestItems({ table, items, guestRequestId, guestLabel }) {
       const result = await db.transaction(async (client) => {
         await repo.lockTable(table.id, client);
 
-        let order = await repo.findOpenByTable(table.id, client);
+        // Khoá đơn đang mở: nếu thu ngân đang thanh toán đơn này, chờ xong rồi
+        // đọc lại — đơn đã đóng thì món khách gọi vào đơn MỚI, không lọt vào
+        // đơn đã lập hoá đơn (T12-C1).
+        let order = await repo.findOpenByTable(table.id, client, { forUpdate: true });
         const createdNewOrder = !order;
 
         if (!order) {
@@ -109,6 +112,10 @@ async function reviewGuestRequest(guestRequestId, { approve, reason, reviewer })
   const targetStatus = approve ? ITEM_STATUS.CONFIRMED : ITEM_STATUS.REJECTED;
 
   const result = await db.transaction(async (client) => {
+    // Khoá đơn chứa lượt gọi món trước khi đổi trạng thái món (T12-C1)
+    const lockedOrderId = await repo.orderIdOfGuestRequest(guestRequestId, client);
+    if (lockedOrderId) await repo.findByIdForUpdate(lockedOrderId, client);
+
     const affected = await repo.setItemsStatusByRequest(
       guestRequestId, targetStatus,
       { reviewer_id: reviewer?.id, reject_reason: approve ? null : reason },
@@ -144,7 +151,7 @@ async function reviewGuestRequest(guestRequestId, { approve, reason, reviewer })
 /** Duyệt / từ chối MỘT dòng món (khi chỉ hết đúng một món trong lượt gọi). */
 async function reviewSingleItem(orderId, itemId, { approve, reason, reviewer }) {
   const result = await db.transaction(async (client) => {
-    const order = await repo.findById(orderId, client);
+    const order = await repo.findByIdForUpdate(orderId, client);
     domain.assertOpen(order, 'duyệt món');
 
     const item = await repo.getItem(orderId, itemId, client);
@@ -178,7 +185,7 @@ async function reviewSingleItem(orderId, itemId, { approve, reason, reviewer }) 
 /** Đánh dấu món đã phục vụ xong (phục vụ cho màn hình bếp sau này). */
 async function markItemServed(orderId, itemId, actor) {
   const result = await db.transaction(async (client) => {
-    const order = await repo.findById(orderId, client);
+    const order = await repo.findByIdForUpdate(orderId, client);
     domain.assertOpen(order, 'đánh dấu đã phục vụ');
 
     const item = await repo.getItem(orderId, itemId, client);
