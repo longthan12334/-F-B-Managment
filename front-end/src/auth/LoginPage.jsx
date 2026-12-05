@@ -5,7 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { useToast } from '../components/Toast';
-import { Utensils, LogIn, Loader2 } from 'lucide-react';
+import { LogIn, Loader2 } from 'lucide-react';
 
 export default function LoginPage() {
   const { user, login, booting } = useAuth();
@@ -43,10 +43,9 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-primary to-primary-dark">
       <div className="w-full max-w-md">
         <div className="text-center mb-6">
-          <div className="w-16 h-16 mx-auto bg-white/15 rounded-2xl flex items-center justify-center mb-3 backdrop-blur">
-            <Utensils className="w-8 h-8 text-white" />
-          </div>
-          <h1 className="text-2xl font-bold text-white">RestoManager</h1>
+          <h1>
+            <img src="/logo-wordmark.png" alt="RestoManager" className="h-14 w-auto mx-auto" />
+          </h1>
           <p className="text-sm text-white/75 mt-1">Hệ thống quản lý nhà hàng</p>
         </div>
 
