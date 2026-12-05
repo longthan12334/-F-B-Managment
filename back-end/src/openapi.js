@@ -204,6 +204,22 @@ const SCHEMAS = {
         },
       },
       requests: { type: 'array', items: ref('GuestRequest') },
+      table_order: {
+        type: 'object', nullable: true,
+        description: 'Đơn đang mở của cả bàn (null nếu bàn chưa có đơn)',
+        properties: {
+          total_amount: { type: 'integer', description: 'Tổng tiền cả bàn (món đã xác nhận/phục vụ, chưa VAT), do server tính' },
+          other_items: {
+            type: 'array',
+            description: 'Món trên bàn không thuộc phiên này: nhân viên nhập hoặc khách khác gọi',
+            items: { type: 'object', properties: {
+              item_name: { type: 'string' }, quantity: { type: 'integer' },
+              status: { type: 'string', enum: ['pending_confirm', 'confirmed', 'served', 'rejected', 'cancelled'] },
+              source: { type: 'string', enum: ['staff', 'qr'] },
+            } },
+          },
+        },
+      },
     },
   },
 };

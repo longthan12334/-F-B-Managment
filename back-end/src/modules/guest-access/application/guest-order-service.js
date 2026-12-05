@@ -257,6 +257,14 @@ async function orderHistory(session) {
     0
   );
 
+  // Đơn đang mở của cả bàn: món nhân viên nhập và món khách khác (điện thoại
+  // khác) gọi không thuộc lượt gửi nào của phiên này, nên `requests` ở trên
+  // không có. Trả riêng để khách thấy đủ món trên bàn và tổng tiền cả bàn do
+  // server tính. Với món không phải của mình, khách chỉ thấy tên món, số lượng,
+  // trạng thái và nguồn (nhân viên / khách khác).
+  const tableOrder = await ordering.getOpenOrderForTable(session.table_id);
+  const ownRequestIds = new Set(requests.map((r) => r.id));
+
   return {
     session: {
       table_code: session.table_code,
@@ -272,6 +280,17 @@ async function orderHistory(session) {
       has_pending: pendingTotal > 0,
     },
     requests: detailed,
+    table_order: tableOrder ? {
+      total_amount: tableOrder.total_amount,
+      other_items: tableOrder.items
+        .filter((i) => !ownRequestIds.has(i.guest_request_id))
+        .map((i) => ({
+          item_name: i.item_name,
+          quantity: i.quantity,
+          status: i.status,
+          source: i.source,
+        })),
+    } : null,
   };
 }
 
