@@ -27,6 +27,15 @@ export const AuthEvents = {
   emit(ev, payload) { (_listeners[ev] || []).forEach(fn => { try { fn(payload); } catch (_) {} }); },
 };
 
+// Sơ đồ bàn: API v3 trả state / current_amount / minutes_occupied / current_order_id,
+// còn TablesScreen và TableActionSheet đọc status / spent / mins / open_order_id.
+// Chuyển đổi tại đây để mọi nơi gọi listTables đều nhận đúng tên trường (T12-H1).
+export const toTableVM = (t) => ({ ...t,
+  status: t.is_active === false ? 'inactive'
+        : t.state === 'awaiting_payment' ? 'pay'
+        : ['ordering', 'serving'].includes(t.state) ? 'busy' : 'empty',
+  spent: t.current_amount, mins: t.minutes_occupied, open_order_id: t.current_order_id });
+
 export async function loadConfig() {
   const [b, t, r, u] = await Promise.all([
     AsyncStorage.getItem(KEYS.base),
@@ -188,7 +197,7 @@ export const Api = {
   listCategories: () => request('/menu/categories'),
   listMenu: (q) => request('/menu', { query: q }),
   // Tables
-  listTables: (q) => request('/tables', { query: q }),
+  listTables: async (q) => ((await request('/tables', { query: q })) || []).map(toTableVM),
   setTableActive: (id, isActive) => request('/tables/' + id + '/active',
     { method: 'PATCH', body: { is_active: !!isActive } }),
   clearTable: (id, reason) => request('/tables/' + id + '/clear',
