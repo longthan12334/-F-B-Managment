@@ -1,6 +1,10 @@
 # =============================================================================
-#  RestoManager — Lớp phủ PRODUCTION (VPS + domain + Cloudflare)
+#  RestoManager — Lớp phủ PRODUCTION (VPS + domain + Cloudflare)  ·  CÁCH CŨ
 # -----------------------------------------------------------------------------
+#  ⚠ Không còn dùng được: lớp phủ này cần MinIO làm kho ảnh, mà MinIO đã xoá
+#    image khỏi Docker Hub (9/2026). Triển khai hiện tại: deploy/cloud và
+#    DEPLOY-CLOUDFLARE.md (ảnh trên Cloudflare R2). Giữ tệp để tham khảo.
+#
 #  Dùng kèm tệp gốc, KHÔNG thay thế:
 #
 #      docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build

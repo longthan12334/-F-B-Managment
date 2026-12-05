@@ -35,7 +35,7 @@ docker compose up -d --build
 | Ứng dụng web | http://localhost:8080 |
 | Tài liệu API | http://localhost:3000/api/docs |
 | Bản đồ kiến trúc | http://localhost:3000/api/architecture |
-| MinIO Console | http://localhost:9001 |
+| Kho ảnh (s3rver, không có giao diện quản trị) | http://localhost:9000 |
 
 **Tài khoản mẫu** (mật khẩu `123`): `admin` · `cashier` · `waiter`
 

@@ -3,7 +3,9 @@
 // -----------------------------------------------------------------------------
 //  Quy ước chung của mọi use-case ghi dữ liệu:
 //    1. Kiểm tra quy tắc nghiệp vụ (gọi hàm trong domain/).
-//    2. Thực hiện trong MỘT transaction (nguyên tử).
+//    2. Thực hiện trong MỘT transaction (nguyên tử). Câu đầu tiên trong
+//       transaction là repo.findByIdForUpdate(): khoá dòng đơn để thao tác này
+//       và thanh toán (hoặc thao tác khác) trên cùng đơn phải xếp hàng (T12-C1).
 //    3. SAU KHI commit mới phát sự kiện (nếu phát trước, module khác có thể
 //       đọc phải dữ liệu chưa commit hoặc đã bị rollback).
 // =============================================================================
@@ -157,7 +159,7 @@ async function addItems(orderId, rawItems, actor) {
   const lines = await priceLines(rawItems, { source: ITEM_SOURCE.STAFF, status: ITEM_STATUS.CONFIRMED });
 
   const { order, items } = await db.transaction(async (client) => {
-    const existing = await repo.findById(orderId, client);
+    const existing = await repo.findByIdForUpdate(orderId, client);
     domain.assertOpen(existing, 'thêm món');
     await repo.insertItems(orderId, lines, client);
     const updated = await repo.recalculateTotal(orderId, client);
@@ -173,7 +175,7 @@ async function addItems(orderId, rawItems, actor) {
 
 async function updateItem(orderId, itemId, patch, actor) {
   const { order, items } = await db.transaction(async (client) => {
-    const existing = await repo.findById(orderId, client);
+    const existing = await repo.findByIdForUpdate(orderId, client);
     domain.assertOpen(existing, 'sửa món');
 
     const item = await repo.getItem(orderId, itemId, client);
@@ -206,7 +208,7 @@ async function updateItem(orderId, itemId, patch, actor) {
 
 async function removeItem(orderId, itemId, actor) {
   const { order, items, removed } = await db.transaction(async (client) => {
-    const existing = await repo.findById(orderId, client);
+    const existing = await repo.findByIdForUpdate(orderId, client);
     domain.assertOpen(existing, 'xoá món');
 
     const item = await repo.getItem(orderId, itemId, client);
@@ -227,7 +229,7 @@ async function removeItem(orderId, itemId, actor) {
 
 async function updateStatus(orderId, status, actor) {
   const { order, items } = await db.transaction(async (client) => {
-    const existing = await repo.findById(orderId, client);
+    const existing = await repo.findByIdForUpdate(orderId, client);
     if (!existing) throw AppError.notFound('Đơn hàng không tồn tại');
     domain.assertTransition(existing.status, status);
     const updated = await repo.updateStatus(orderId, status, client);
@@ -247,7 +249,7 @@ async function updateStatus(orderId, status, actor) {
 
 async function cancelOrder(orderId, reason, actor) {
   const { order, items } = await db.transaction(async (client) => {
-    const existing = await repo.findById(orderId, client);
+    const existing = await repo.findByIdForUpdate(orderId, client);
     if (!existing) throw AppError.notFound('Đơn hàng không tồn tại');
     domain.assertTransition(existing.status, ORDER_STATUS.CANCELLED);
     const cancelled = await repo.cancel(orderId, reason, client);
@@ -288,7 +290,8 @@ async function moveOrder(orderId, toTableId, actor) {
   const toTable = await resolveTable({ table_id: toTableId });
 
   const result = await db.transaction(async (client) => {
-    const order = await repo.findById(orderId, client);
+    // Khoá đơn trước, rồi mới khoá bàn đích (thứ tự cố định: đơn → bàn đích)
+    const order = await repo.findByIdForUpdate(orderId, client);
     domain.assertOpen(order, 'chuyển bàn');
     if (order.table_id === toTable.id) throw AppError.conflict('Đơn đã ở bàn này rồi.');
 

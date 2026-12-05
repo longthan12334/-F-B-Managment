@@ -16,7 +16,8 @@
     "test": "node --test tests/*.test.js",
     "verify": "npm run check:boundaries && npm test",
     "test:e2e": "node tests/e2e-smoke.js",
-    "test:realtime": "node tests/realtime-smoke.js"
+    "test:realtime": "node tests/realtime-smoke.js",
+    "test:concurrency": "node tests/concurrency-smoke.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

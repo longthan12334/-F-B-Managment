@@ -9,6 +9,7 @@ const service = require('./application/order-service');
 const guestItems = require('./application/guest-items-service');
 const repo = require('./infrastructure/order-repository');
 const domain = require('./domain/order');
+const { AppError } = require('../../shared/errors');
 
 module.exports = {
   ORDER_STATUS: domain.ORDER_STATUS,
@@ -32,9 +33,16 @@ module.exports = {
    * của Modular Monolith — với microservices phải dùng Saga + bù trừ, ở đây chỉ
    * cần truyền chung một `client` của PostgreSQL.
    *
+   * Chỉ đóng được đơn CÒN MỞ; đơn đã đóng/huỷ thì ném 409 để bên gọi huỷ cả
+   * transaction (không ghi đè "cancelled" thành "completed").
+   *
    * @param {import('pg').PoolClient} client Transaction đang mở của bên gọi
    */
-  closeOrderWithin: (client, orderId) => repo.updateStatus(orderId, domain.ORDER_STATUS.COMPLETED, client),
+  closeOrderWithin: async (client, orderId) => {
+    const closed = await repo.closeIfOpen(orderId, client);
+    if (!closed) throw AppError.conflict('Đơn đã được đóng hoặc huỷ bởi thao tác khác, vui lòng tải lại.');
+    return closed;
+  },
 
   /** Đóng đơn ngoài transaction (dùng cho kịch bản không cần nguyên tử). */
   completeOrder: (orderId, actor) => service.updateStatus(orderId, domain.ORDER_STATUS.COMPLETED, actor),
@@ -42,8 +50,15 @@ module.exports = {
   /** Dòng món của một đơn — billing dùng để sao chép sang hoá đơn. */
   getOrderItems: (orderId, client) => repo.getItems(orderId, client),
 
-  /** Đơn theo id, có thể trong transaction của bên gọi. */
+  /** Đơn theo id, có thể trong transaction của bên gọi (KHÔNG khoá — chỉ để đọc). */
   getOrderRaw: (orderId, client) => repo.findById(orderId, client),
+
+  /**
+   * Đọc đơn và KHOÁ dòng đơn tới hết transaction của bên gọi. billing dùng hàm
+   * này trước khi đọc món và lập hoá đơn, để không ai thêm/sửa/xoá món, huỷ đơn
+   * hay chèn món khách gọi xen giữa (lỗi T12-C1).
+   */
+  getOrderForUpdate: (orderId, client) => repo.findByIdForUpdate(orderId, client),
 
   /** Ảnh chụp đơn đang mở — dining dùng để dựng lại hình chiếu trạng thái bàn. */
   snapshotOpenOrders: () => repo.snapshotOpenOrders(),

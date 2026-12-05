@@ -17,17 +17,47 @@ class OrderRepository {
     return r.queryOne('SELECT * FROM orders WHERE id = $1', [id]);
   }
 
+  /**
+   * Đọc đơn VÀ KHOÁ dòng đơn tới hết transaction của `client` (lỗi T12-C1).
+   *
+   * Mọi use-case ghi vào một đơn (thêm/sửa/xoá món, duyệt món, đổi trạng thái,
+   * huỷ, chuyển bàn, thanh toán) phải gọi hàm này ĐẦU TIÊN trong transaction.
+   * Hai giao dịch cùng đụng một đơn vì thế phải xếp hàng: giao dịch đến sau
+   * chờ giao dịch trước commit rồi mới đọc được trạng thái MỚI của đơn. Nếu
+   * chỉ dùng SELECT thường, thanh toán có thể đọc danh sách món cũ trong lúc
+   * phục vụ vừa thêm món → hoá đơn thiếu món mà đơn vẫn bị đóng.
+   */
+  async findByIdForUpdate(id, client) {
+    if (!client) throw new Error('findByIdForUpdate cần chạy trong transaction');
+    return db.runner(client).queryOne('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [id]);
+  }
+
   async findByCode(code) {
     return db.queryOne('SELECT * FROM orders WHERE code = $1', [code]);
   }
 
-  async findOpenByTable(tableId, client = null) {
+  /**
+   * Đơn đang mở của bàn. `forUpdate: true` khoá luôn dòng đơn tìm được: nếu một
+   * giao dịch khác đang giữ đơn (ví dụ đang thanh toán), câu lệnh chờ; khi giao
+   * dịch kia commit đơn thành "completed", PostgreSQL kiểm lại điều kiện WHERE
+   * trên bản mới và bỏ qua đơn đó — người gọi thấy bàn không còn đơn mở.
+   */
+  async findOpenByTable(tableId, client = null, { forUpdate = false } = {}) {
     const r = db.runner(client);
     return r.queryOne(
       `SELECT * FROM orders WHERE table_id = $1 AND status IN (${OPEN_SQL})
-       ORDER BY created_at DESC LIMIT 1`,
+       ORDER BY created_at DESC LIMIT 1${forUpdate ? ' FOR UPDATE' : ''}`,
       [tableId]
     );
+  }
+
+  /** Đơn mà một lượt khách gửi món đã được ghép vào (null nếu không còn món nào). */
+  async orderIdOfGuestRequest(guestRequestId, client = null) {
+    const row = await db.runner(client).queryOne(
+      'SELECT order_id FROM order_items WHERE guest_request_id = $1 LIMIT 1',
+      [guestRequestId]
+    );
+    return row?.order_id ?? null;
   }
 
   async findAll({ status, table_code, waiter_id, source, from, to } = {}) {
@@ -184,6 +214,20 @@ class OrderRepository {
          updated_at = NOW()
        WHERE id = $1 RETURNING *`,
       [orderId, status]
+    );
+  }
+
+  /**
+   * Đóng đơn sau khi lập hoá đơn — CHỈ khi đơn còn mở. Trả về null nếu đơn đã
+   * bị đóng/huỷ trước đó, để bên gọi huỷ cả giao dịch thay vì ghi đè trạng thái.
+   */
+  async closeIfOpen(orderId, client) {
+    const r = db.runner(client);
+    return r.queryOne(
+      `UPDATE orders SET status = 'completed', check_out_time = NOW(), updated_at = NOW()
+       WHERE id = $1 AND status IN (${OPEN_SQL})
+       RETURNING *`,
+      [orderId]
     );
   }
 
