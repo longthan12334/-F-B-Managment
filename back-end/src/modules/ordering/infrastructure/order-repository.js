@@ -103,6 +103,25 @@ class OrderRepository {
     );
   }
 
+  /**
+   * Hàng đợi bếp: món đã nhận (confirmed/cooking) của các đơn đang mở, cộng các
+   * món vừa ra trong `recentMinutes` phút để bếp còn thấy và hoàn tác nếu bấm nhầm.
+   */
+  async findKitchenItems({ recentMinutes = 10 } = {}) {
+    return db.query(
+      `SELECT oi.id, oi.order_id, oi.menu_item_id, oi.item_name, oi.quantity, oi.notes,
+              oi.status, oi.source, oi.created_at, oi.reviewed_at, oi.cooking_at, oi.served_at,
+              o.code AS order_code, o.table_id, o.table_code, o.waiter_name
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       WHERE o.status IN (${OPEN_SQL})
+         AND (oi.status IN ('confirmed','cooking')
+              OR (oi.status = 'served' AND oi.served_at > NOW() - make_interval(mins => $1)))
+       ORDER BY COALESCE(oi.reviewed_at, oi.created_at) ASC, oi.id`,
+      [recentMinutes]
+    );
+  }
+
   /** Ảnh chụp các đơn đang mở — dùng để dựng lại hình chiếu trạng thái bàn. */
   async snapshotOpenOrders() {
     return db.query(
@@ -184,9 +203,12 @@ class OrderRepository {
          reviewed_by   = COALESCE($3, reviewed_by),
          reviewed_at   = CASE WHEN $2 IN ('confirmed','rejected') THEN NOW() ELSE reviewed_at END,
          served_at     = CASE WHEN $2 = 'served' THEN NOW() ELSE served_at END,
+         cooking_at    = CASE WHEN $2 = 'cooking' THEN NOW()
+                              WHEN $2 = 'confirmed' THEN NULL ELSE cooking_at END,
+         cooked_by     = CASE WHEN $2 = 'cooking' THEN $5::uuid ELSE cooked_by END,
          reject_reason = COALESCE($4, reject_reason)
        WHERE id = $1 RETURNING *`,
-      [itemId, status, reviewer_id, reject_reason]
+      [itemId, status, status === 'cooking' ? null : reviewer_id, reject_reason, status === 'cooking' ? reviewer_id : null]
     );
   }
 

@@ -182,27 +182,51 @@ async function reviewSingleItem(orderId, itemId, { approve, reason, reviewer }) 
   return domain.toView(result.order, result.items);
 }
 
-/** Đánh dấu món đã phục vụ xong (phục vụ cho màn hình bếp sau này). */
-async function markItemServed(orderId, itemId, actor) {
+/**
+ * Bếp/phục vụ đổi trạng thái một dòng món: confirmed → cooking → served
+ * (hoặc trả cooking → confirmed khi bấm nhầm). Luật chuyển trạng thái nằm ở
+ * domain (assertKitchenTransition).
+ */
+async function kitchenTransition(orderId, itemId, to, actor) {
   const result = await db.transaction(async (client) => {
     const order = await repo.findByIdForUpdate(orderId, client);
-    domain.assertOpen(order, 'đánh dấu đã phục vụ');
+    domain.assertOpen(order, 'cập nhật món');
 
     const item = await repo.getItem(orderId, itemId, client);
     if (!item) throw AppError.notFound('Món trong đơn không tồn tại');
-    if (item.status !== ITEM_STATUS.CONFIRMED) {
-      throw AppError.conflict('Chỉ món đã được xác nhận mới đánh dấu phục vụ được.');
+    domain.assertKitchenTransition(item, to);
+
+    const updated = await repo.setItemStatus(itemId, to, { reviewer_id: actor?.id }, client);
+    // Món chuyển sang served → đơn bắt đầu "đang phục vụ"
+    let current = order;
+    if (to === ITEM_STATUS.SERVED && order.status === domain.ORDER_STATUS.PENDING) {
+      current = await repo.updateStatus(orderId, domain.ORDER_STATUS.SERVING, client);
     }
-    await repo.setItemStatus(itemId, ITEM_STATUS.SERVED, { reviewer_id: actor?.id }, client);
-    return { order, items: await repo.getItems(orderId, client) };
+    return { order: current, item: updated, items: await repo.getItems(orderId, client) };
   });
 
-  bus.publish(EVENTS.ORDER_UPDATED, orderService.eventPayload(result.order, result.items, {
-    change: 'item_served', item_id: itemId, actor_id: actor?.id, actor_name: actor?.full_name,
+  // served giữ sự kiện ORDER_UPDATED như trước (dining dựa vào đó vẽ "đang phục vụ")
+  const event = to === ITEM_STATUS.COOKING ? EVENTS.ORDER_ITEM_COOKING : EVENTS.ORDER_UPDATED;
+  bus.publish(event, orderService.eventPayload(result.order, result.items, {
+    change: `item_${to}`, item_id: itemId, item_name: result.item.item_name,
+    guest_request_id: result.item.guest_request_id,
+    actor_id: actor?.id, actor_name: actor?.full_name,
   }), { actor: actor?.full_name });
 
-  return domain.toView(result.order, result.items);
+  return { order: domain.toView(result.order, result.items), item: result.item };
 }
+
+/** Đánh dấu món đã phục vụ xong (từ confirmed hoặc cooking). */
+async function markItemServed(orderId, itemId, actor) {
+  const r = await kitchenTransition(orderId, itemId, ITEM_STATUS.SERVED, actor);
+  return r.order;
+}
+
+/** Bếp nhận món và bắt đầu nấu. */
+const markItemCooking = (orderId, itemId, actor) => kitchenTransition(orderId, itemId, ITEM_STATUS.COOKING, actor);
+
+/** Bếp trả món về hàng chờ (bấm nhầm "Bắt đầu nấu"). */
+const unmarkItemCooking = (orderId, itemId, actor) => kitchenTransition(orderId, itemId, ITEM_STATUS.CONFIRMED, actor);
 
 /** Các món của một lượt khách gửi — guest-access dùng để dựng lịch sử cho khách. */
 async function itemsOfGuestRequest(guestRequestId) {
@@ -216,5 +240,6 @@ async function itemsOfGuestRequest(guestRequestId) {
 
 module.exports = {
   GUEST_WAITER_LABEL,
-  submitGuestItems, reviewGuestRequest, reviewSingleItem, markItemServed, itemsOfGuestRequest,
+  submitGuestItems, reviewGuestRequest, reviewSingleItem, itemsOfGuestRequest,
+  kitchenTransition, markItemServed, markItemCooking, unmarkItemCooking,
 };

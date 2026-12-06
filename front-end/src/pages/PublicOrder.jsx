@@ -30,6 +30,7 @@ import { GuestApi, guestSession, isSessionDead, fmtVnd } from '../api/public';
 const ITEM_STATUS = {
   pending_confirm: { label: 'Chờ xác nhận', cls: 'bg-amber-100 text-amber-800',    Icon: Clock3 },
   confirmed:       { label: 'Đã xác nhận',  cls: 'bg-emerald-100 text-emerald-800', Icon: CheckCircle2 },
+  cooking:         { label: 'Bếp đang nấu', cls: 'bg-orange-100 text-orange-800',   Icon: ChefHat },
   served:          { label: 'Đã phục vụ',   cls: 'bg-teal-100 text-teal-800',       Icon: ChefHat },
   rejected:        { label: 'Hết món',      cls: 'bg-red-100 text-red-700',         Icon: XCircle },
   cancelled:       { label: 'Đã huỷ',       cls: 'bg-slate-200 text-slate-600',     Icon: XCircle },

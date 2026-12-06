@@ -83,5 +83,6 @@ function defaultPath(role) {
   if (role === 'admin')   return '/admin/dashboard';
   if (role === 'cashier') return '/cashier/tables';
   if (role === 'waiter')  return '/waiter/tables';
+  if (role === 'kitchen') return '/kitchen';
   return '/login';
 }

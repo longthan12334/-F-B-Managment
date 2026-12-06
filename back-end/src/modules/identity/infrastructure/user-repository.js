@@ -96,6 +96,7 @@ class UserRepository {
       ['admin',   'Nguyễn Văn Dũng', 'admin'],
       ['cashier', 'Trần Thị Lan',    'cashier'],
       ['waiter',  'Hoàng Nam',       'waiter'],
+      ['kitchen', 'Phạm Văn Bếp',    'kitchen'],
     ];
     for (const [username, full_name, role] of rows) {
       await db.query(

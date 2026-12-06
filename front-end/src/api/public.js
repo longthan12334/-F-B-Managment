@@ -105,3 +105,25 @@ export const fmtVnd = (n) =>
 
 // Tương thích ngược với mã cũ trong dự án
 export const PublicApi = GuestApi;
+
+// ─── Đặt bàn trước (công khai, không cần phiên QR) ────────────────────────
+async function callReservation(path, { method = 'GET', body } = {}) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  let res; let json;
+  try { res = await fetch('/api/reservations/public' + path, opts); json = await res.json(); }
+  catch { const e = new Error('Không kết nối được máy chủ'); e.code = 'NETWORK_ERROR'; throw e; }
+  if (!res.ok || json.success === false) {
+    const err = new Error(json?.message || `HTTP ${res.status}`);
+    err.status = res.status; err.details = json?.error?.details;
+    throw err;
+  }
+  return json.data;
+}
+
+export const ReservationApi = {
+  availability: (date, partySize) => callReservation(`/availability?date=${encodeURIComponent(date)}&party_size=${partySize}`),
+  create: (d) => callReservation('', { method: 'POST', body: d }),
+  lookup: (code, phone) => callReservation(`/${encodeURIComponent(code)}?phone=${encodeURIComponent(phone)}`),
+  cancel: (code, phone) => callReservation(`/${encodeURIComponent(code)}/cancel`, { method: 'POST', body: { phone } }),
+};

@@ -28,7 +28,7 @@ module.exports = {
   publishes: [
     EVENTS.ORDER_CREATED, EVENTS.ORDER_UPDATED, EVENTS.ORDER_ITEMS_ADDED,
     EVENTS.ORDER_CANCELLED, EVENTS.ORDER_COMPLETED, EVENTS.ORDER_MOVED,
-    EVENTS.ORDER_ITEM_CONFIRMED, EVENTS.ORDER_ITEM_REJECTED,
+    EVENTS.ORDER_ITEM_CONFIRMED, EVENTS.ORDER_ITEM_REJECTED, EVENTS.ORDER_ITEM_COOKING,
   ],
   subscribes: [EVENTS.INVOICE_ISSUED],
 
@@ -50,6 +50,7 @@ module.exports = {
     push(EVENTS.ORDER_MOVED, 'order:moved');
     push(EVENTS.ORDER_ITEM_CONFIRMED, 'order:item-confirmed');
     push(EVENTS.ORDER_ITEM_REJECTED, 'order:item-rejected');
+    push(EVENTS.ORDER_ITEM_COOKING, 'order:updated');
 
     // ── Khách gửi món → báo động cho thu ngân và phục vụ ──────────────────
     eventBus.subscribe(EVENTS.GUEST_REQUEST_SUBMITTED, async (p) => {

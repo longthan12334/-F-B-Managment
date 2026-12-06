@@ -38,3 +38,6 @@ mobile/.expo/
 *.p12
 *.key
 *.mobileprovision
+
+# Kết quả kiểm thử tải (sinh lại mỗi lần chạy)
+back-end/tests/load/last-result.json

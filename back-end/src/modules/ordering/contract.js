@@ -15,6 +15,7 @@ module.exports = {
   ORDER_STATUS: domain.ORDER_STATUS,
   ITEM_STATUS: domain.ITEM_STATUS,
   BILLABLE_ITEM_STATUSES: domain.BILLABLE_ITEM_STATUSES,
+  KITCHEN_ITEM_STATUSES: domain.KITCHEN_ITEM_STATUSES,
 
   /** Đơn đầy đủ (kèm dòng món, tổng tiền đã chuẩn hoá). */
   getOrder: (id) => service.loadOrderView(id),
@@ -69,6 +70,19 @@ module.exports = {
 
   /** Các dòng món thuộc một lượt khách gửi (để dựng lịch sử cho khách). */
   itemsOfGuestRequest: guestItems.itemsOfGuestRequest,
+
+  // ── Dành cho kitchen (màn hình bếp) ─────────────────────────────────────
+  /** Món bếp cần làm + món vừa ra trong `recentMinutes` phút. */
+  listKitchenItems: (opts) => repo.findKitchenItems(opts),
+
+  /** confirmed → cooking. */
+  startCooking: guestItems.markItemCooking,
+
+  /** cooking → confirmed (hoàn tác khi bấm nhầm). */
+  undoCooking: guestItems.unmarkItemCooking,
+
+  /** confirmed | cooking → served. */
+  markServed: (orderId, itemId, actor) => guestItems.kitchenTransition(orderId, itemId, domain.ITEM_STATUS.SERVED, actor),
 
   /** Nhãn hiển thị cho đơn do khách tự gọi. */
   GUEST_WAITER_LABEL: guestItems.GUEST_WAITER_LABEL,

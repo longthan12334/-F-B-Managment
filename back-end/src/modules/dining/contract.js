@@ -17,6 +17,9 @@ module.exports = {
   /** Bàn theo id (kèm tên khu vực). */
   getTableById: (id) => repo.findById(id),
 
+  /** Toàn bộ bàn (kèm tên khu vực) — reservation dùng để tìm bàn trống đủ chỗ. */
+  listTables: (filters) => repo.findAll(filters),
+
   /** Bàn theo mã hiển thị (T1-01). */
   getTableByCode: (code) => repo.findByCode(code),
 

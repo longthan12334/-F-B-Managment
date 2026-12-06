@@ -246,7 +246,7 @@ async function orderHistory(session) {
 
   const confirmedTotal = detailed.reduce(
     (sum, r) => sum + r.items
-      .filter((i) => ['confirmed', 'served'].includes(i.status))
+      .filter((i) => ordering.BILLABLE_ITEM_STATUSES.includes(i.status))
       .reduce((s, i) => s + i.total_price, 0),
     0
   );
@@ -305,7 +305,7 @@ async function syncRequestStatus(requestId, reviewer = {}) {
   if (!items.length) return null;
 
   const hasPending = items.some((i) => i.status === 'pending_confirm');
-  const confirmed = items.filter((i) => ['confirmed', 'served'].includes(i.status));
+  const confirmed = items.filter((i) => ordering.BILLABLE_ITEM_STATUSES.includes(i.status));
   const rejected = items.filter((i) => i.status === 'rejected');
 
   let status = 'pending';

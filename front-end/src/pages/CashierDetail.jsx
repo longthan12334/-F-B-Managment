@@ -4,10 +4,11 @@
 //  - Thanh toán: chọn phương thức + nhập tiền + xác nhận
 //  - Realtime: cập nhật khi waiter thêm món
 // =============================================================================
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Plus, Minus, Trash2, ArrowLeft, ChevronRight, X,
-         CreditCard, Banknote, QrCode, ScanLine } from 'lucide-react';
+         CreditCard, Banknote, QrCode, Smartphone, Gift, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import QRCode from 'qrcode';
 import { Api, fmt } from '../api/client';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/Confirm';
@@ -18,11 +19,12 @@ import { useSocket } from '../hooks/useSocket';
 const ITEM_STATUS = {
   pending_confirm: { label: 'Chờ xác nhận', cls: 'bg-amber-100 text-amber-800' },
   confirmed:       { label: 'Đã xác nhận',  cls: 'bg-emerald-100 text-emerald-800' },
+  cooking:         { label: 'Bếp đang nấu', cls: 'bg-orange-100 text-orange-800' },
   served:          { label: 'Đã phục vụ',   cls: 'bg-teal-100 text-teal-800' },
   rejected:        { label: 'Từ chối',      cls: 'bg-red-100 text-red-700' },
   cancelled:       { label: 'Đã huỷ',       cls: 'bg-slate-100 text-slate-600' },
 };
-const BILLABLE = ['confirmed', 'served'];
+const BILLABLE = ['confirmed', 'cooking', 'served'];
 const LOCKED = ['rejected', 'cancelled']; // server không cho sửa các món này
 
 const PAY_METHODS = [
@@ -41,7 +43,10 @@ export default function CashierDetail() {
   const [order, setOrder] = useState(null);
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showCheckout, setShowCheckout] = useState(false);
+  // Ảnh chụp {table, order, preview} lúc mở hộp thanh toán: hộp không phụ thuộc
+  // vào lần tải lại của trang (đơn đóng → preview null) nên hoá đơn vẫn hiện.
+  const [checkout, setCheckout] = useState(null);
+  const showCheckout = Boolean(checkout);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,14 +68,25 @@ export default function CashierDetail() {
     } finally { setLoading(false); }
   }, [code, navigate, toast]);
 
-  useEffect(() => { load(); }, [load]);
+  const checkoutOpen = useRef(false);
+  checkoutOpen.current = showCheckout;
+  useEffect(() => { if (!checkoutOpen.current) load(); }, [load]);
+
+  // Khi hộp thanh toán đang mở thì KHÔNG tải lại: tải lại làm mất hộp thoại (và
+  // hoá đơn vừa lập) ngay lúc tiền online về. Đóng hộp thoại sẽ tải lại sau.
+  const live = () => { if (!checkoutOpen.current) load(); };
   useSocket({
-    'orders:changed':  load,
-    'order:updated':   load,
-    'order:created':   load,
-    'order:cancelled': load,
-    'invoice:created': () => navigate('/cashier/tables'),
-    'tables:changed':  load,
+    'orders:changed':  live,
+    'order:updated':   live,
+    'order:created':   live,
+    'order:cancelled': live,
+    // Chỉ rời trang khi hoá đơn là của CHÍNH bàn này (quầy khác thanh toán bàn
+    // khác thì không liên quan).
+    'invoice:created': (p) => {
+      if (checkoutOpen.current) return;
+      if (p?.table_id === table?.id || (order && p?.order_id === order.id)) navigate('/cashier/tables');
+    },
+    'tables:changed':  live,
   });
 
   const items = order?.items || [];
@@ -201,7 +217,7 @@ export default function CashierDetail() {
                 )}
               </>
             )}
-            <button onClick={() => setShowCheckout(true)}
+            <button onClick={() => setCheckout({ table, order, preview })}
               disabled={!preview?.can_checkout}
               className="btn-primary w-full mt-3 h-12 text-base disabled:opacity-50 disabled:cursor-not-allowed">
               Thanh toán <ChevronRight className="w-4 h-4" />
@@ -210,11 +226,11 @@ export default function CashierDetail() {
         </>
       )}
 
-      {showCheckout && preview && (
+      {checkout && (
         <CheckoutModal
-          table={table} order={order} preview={preview}
-          onClose={() => setShowCheckout(false)}
-          onDone={() => { setShowCheckout(false); navigate('/cashier/tables'); }}
+          table={checkout.table} order={checkout.order} preview={checkout.preview}
+          onClose={() => { setCheckout(null); load(); }}
+          onDone={() => { setCheckout(null); navigate('/cashier/tables'); }}
         />
       )}
     </div>
@@ -243,14 +259,60 @@ function Row({ label, value, bold, big }) {
 }
 
 // ─── Checkout modal ───────────────────────────────────────────────────────
-function CheckoutModal({ table, order, preview, onClose, onDone }) {
-  const total = preview.final_amount;
+//  Ba phần:
+//   1. Khách thân thiết: nhập SĐT → tra điểm → chọn số điểm đổi. Server xem
+//      trước lại (POST /invoices/preview) nên tiền giảm luôn khớp hoá đơn.
+//   2. Thu tại quầy (tiền mặt / chuyển khoản / thẻ) — như trước.
+//   3. Thanh toán online: tạo giao dịch VNPay/MoMo → hiện mã QR → tiền về thì
+//      server tự lập hoá đơn, màn hình nhận "payment:updated" và hiện hoá đơn.
+function CheckoutModal({ table, order, preview: basePreview, onClose, onDone }) {
+  const toast = useToast();
+  const [phone, setPhone] = useState('');
+  const [member, setMember] = useState(null);      // kết quả tra cứu
+  const [redeem, setRedeem] = useState(0);
+  const [preview, setPreview] = useState(basePreview);
   const [method, setMethod] = useState('cash');
-  const [paid, setPaid] = useState(String(total));
+  const [paid, setPaid] = useState(String(basePreview.final_amount));
   const [busy, setBusy] = useState(false);
   const [invoice, setInvoice] = useState(null);
-  const toast = useToast();
+  const [gateways, setGateways] = useState([]);
+  const [payment, setPayment] = useState(null);    // giao dịch online đang chờ
+  const [qrImg, setQrImg] = useState('');
 
+  const total = preview.final_amount;
+  const loyaltyArgs = phone.trim() ? { customer_phone: phone.trim(), redeem_points: Number(redeem) || 0 } : {};
+
+  useEffect(() => {
+    Api.paymentGateways().then((g) => setGateways((g || []).filter((x) => x.enabled))).catch(() => setGateways([]));
+  }, []);
+
+  // Mỗi khi đổi SĐT / số điểm → server tính lại số tiền (không tự trừ ở client)
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(async () => {
+      try {
+        const p = await Api.previewCheckout(order.id, loyaltyArgs);
+        if (!alive) return;
+        setPreview(p);
+        setPaid(String(p.final_amount));
+      } catch { /* giữ số cũ */ }
+    }, 350);
+    return () => { alive = false; clearTimeout(t); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone, redeem, order.id]);
+
+  const lookup = async () => {
+    if (!phone.trim()) return;
+    try {
+      const r = await Api.loyaltyLookup(phone.trim(), preview.total_amount);
+      setMember(r);
+      setPhone(r.phone);
+      setRedeem(0);
+      if (!r.member) toast.info('Khách chưa là thành viên', 'Thanh toán xong sẽ tự đăng ký và cộng điểm.');
+    } catch (e) { toast.err('Số điện thoại không hợp lệ', e.message); setMember(null); }
+  };
+
+  const loyaltyError = preview.loyalty?.error;
   const paidNum = Number(paid) || 0;
   const change = Math.max(0, paidNum - total);
   const quickAmounts = useMemo(
@@ -259,19 +321,11 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
   );
 
   const onConfirm = async () => {
-    if (paidNum < total) {
-      toast.info('Khách trả chưa đủ', `Còn thiếu ${fmt(total - paidNum)}`);
-      return;
-    }
+    if (loyaltyError) { toast.info('Kiểm tra lại điểm', loyaltyError); return; }
+    if (paidNum < total) { toast.info('Khách trả chưa đủ', `Còn thiếu ${fmt(total - paidNum)}`); return; }
     setBusy(true);
     try {
-      // Không gửi cashier_name / vat_rate: server lấy tên từ tài khoản đăng nhập
-      // và thuế suất từ cấu hình (T12-H2)
-      const inv = await Api.checkout(order.id, {
-        payment_method: method,
-        discount: 0,
-        paid_amount: paidNum,
-      });
+      const inv = await Api.checkout(order.id, { payment_method: method, discount: 0, paid_amount: paidNum, ...loyaltyArgs });
       setInvoice(inv);
       toast.ok('Thanh toán thành công', `Hoá đơn ${inv?.code || ''}`);
     } catch (e) {
@@ -279,16 +333,54 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
     } finally { setBusy(false); }
   };
 
+  // ── Thanh toán online ──────────────────────────────────────────────────
+  const startOnline = async (provider) => {
+    if (loyaltyError) { toast.info('Kiểm tra lại điểm', loyaltyError); return; }
+    setBusy(true);
+    try {
+      const p = await Api.createPayment({ order_id: order.id, provider, ...loyaltyArgs });
+      setPayment(p);
+      setQrImg(await QRCode.toDataURL(p.qr_data || p.pay_url, { width: 260, margin: 1 }));
+    } catch (e) { toast.err('Không tạo được giao dịch', e.message); }
+    finally { setBusy(false); }
+  };
+
+  const refreshPayment = useCallback(async () => {
+    if (!payment) return;
+    try {
+      const p = await Api.getPayment(payment.id);
+      setPayment((old) => ({ ...old, ...p }));
+      if (p.status === 'succeeded' && p.invoice_id) {
+        setInvoice(await Api.getInvoice(p.invoice_id));
+        toast.ok('Khách đã thanh toán online', `Hoá đơn ${p.invoice_code}`);
+      }
+    } catch { /* thử lại lần sau */ }
+  }, [payment, toast]);
+
+  // Socket báo ngay khi IPN về; thêm vòng hỏi 4 giây/lần phòng khi mất kết nối
+  useSocket({ 'payment:updated': (p) => { if (payment && p.payment_id === payment.id) refreshPayment(); } });
+  useEffect(() => {
+    if (!payment || payment.is_final) return undefined;
+    const t = setInterval(refreshPayment, 4000);
+    return () => clearInterval(t);
+  }, [payment, refreshPayment]);
+
+  const cancelOnline = async () => {
+    try { await Api.cancelPayment(payment.id); } catch { /* đã kết thúc */ }
+    setPayment(null); setQrImg('');
+  };
+
   if (invoice) {
-    // Receipt view
     return (
       <Modal onClose={onDone} title="Hoá đơn đã lưu" subtitle={invoice.code}>
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3 text-sm">
             <KV k="Bàn" v={invoice.table_code} />
             <KV k="Thu ngân" v={invoice.cashier_name} />
-            <KV k="PT" v={invoice.payment_method} />
+            <KV k="PT" v={invoice.payment_label || invoice.payment_method} />
             <KV k="Lúc" v={invoice.check_out_time && new Date(invoice.check_out_time).toLocaleString('vi-VN')} />
+            {invoice.customer_phone && <KV k="Khách" v={invoice.customer_phone} />}
+            {invoice.payment_ref && <KV k="Mã GD" v={invoice.payment_ref} />}
           </div>
           <div className="border-t border-border-soft pt-2 space-y-1">
             {(invoice.items || []).map((i, idx) => (
@@ -301,6 +393,7 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
           </div>
           <div className="border-t border-border-soft pt-2">
             <Row label="Tạm tính" value={fmt(invoice.total_amount)} />
+            {invoice.discount > 0 && <Row label={invoice.discount_note || 'Giảm giá'} value={'−' + fmt(invoice.discount)} />}
             <Row label="VAT" value={fmt(invoice.vat_amount)} />
             <Row label="Tổng" value={fmt(invoice.final_amount)} bold big />
             <Row label="Khách trả" value={fmt(invoice.paid_amount ?? invoice.final_amount)} />
@@ -309,7 +402,43 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
               <span className="font-bold text-success">{fmt(invoice.change_amount ?? 0)}</span>
             </div>
           </div>
+          {invoice.customer_phone && (
+            <div className="text-xs text-secondary bg-secondary-container/40 rounded-lg px-3 py-2">
+              Điểm thưởng đang được cộng cho {invoice.customer_phone}.
+            </div>
+          )}
           <button onClick={onDone} className="btn-primary w-full mt-2">Hoàn tất</button>
+        </div>
+      </Modal>
+    );
+  }
+
+  if (payment) {
+    const failed = ['failed', 'expired', 'cancelled', 'needs_review'].includes(payment.status);
+    return (
+      <Modal onClose={cancelOnline} title={`Thanh toán ${payment.provider === 'mock' ? 'online (giả lập)' : payment.provider.toUpperCase()}`}
+        subtitle={`Mã GD ${payment.txn_ref}`}>
+        <div className="flex flex-col items-center text-center space-y-3">
+          <div className="text-3xl font-bold text-primary">{fmt(payment.amount)}</div>
+          {qrImg && !failed && <img src={qrImg} alt="Mã QR thanh toán" className="w-60 h-60 rounded-xl border border-border-soft" />}
+          <a href={payment.pay_url} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
+            Mở trang thanh toán trên máy này
+          </a>
+          <div className={'flex items-center gap-2 text-sm font-semibold px-3 py-2 rounded-lg ' +
+            (failed ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800')}>
+            {failed ? <AlertTriangle className="w-4 h-4" /> : <Loader2 className="w-4 h-4 animate-spin" />}
+            {payment.status_label}
+          </div>
+          {payment.failure_reason && <div className="text-xs text-muted">{payment.failure_reason}</div>}
+          {!failed && (
+            <div className="text-xs text-muted">
+              Mời khách quét mã bằng app ngân hàng / ví. Màn hình tự chuyển khi tiền về
+              {payment.expires_at && <> (hết hạn lúc {new Date(payment.expires_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })})</>}.
+            </div>
+          )}
+          <button onClick={cancelOnline} className="btn-ghost w-full">
+            {failed ? 'Quay lại chọn cách thanh toán' : 'Huỷ, thu cách khác'}
+          </button>
         </div>
       </Modal>
     );
@@ -318,15 +447,62 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
   return (
     <Modal onClose={onClose} title={`Thanh toán bàn ${table.code}`}>
       <div className="space-y-4">
+        {/* Khách thân thiết */}
+        <div className="rounded-xl border border-border-soft p-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant mb-2">
+            <Gift className="w-4 h-4" /> Khách thân thiết (tuỳ chọn)
+          </div>
+          <div className="flex gap-2">
+            <input className="field flex-1" placeholder="Số điện thoại khách" inputMode="tel"
+              value={phone} onChange={(e) => { setPhone(e.target.value); setMember(null); setRedeem(0); }}
+              onKeyDown={(e) => e.key === 'Enter' && lookup()} />
+            <button onClick={lookup} className="btn-ghost text-sm">Tra điểm</button>
+          </div>
+          {member?.member && (
+            <div className="mt-2 text-sm">
+              <div>
+                <b>{member.member.full_name || 'Khách'}</b> · hạng {member.member.tier_label} ·{' '}
+                <b className="text-primary">{member.member.points_balance}</b> điểm
+              </div>
+              {member.max_redeem_points > 0 && (
+                <div className="flex items-center gap-2 mt-2">
+                  <span className="text-xs text-muted">Dùng</span>
+                  <input type="number" min="0" max={member.max_redeem_points} className="field w-24 py-1"
+                    value={redeem} onChange={(e) => setRedeem(Math.max(0, Math.min(member.max_redeem_points, Number(e.target.value) || 0)))} />
+                  <span className="text-xs text-muted">/ tối đa {member.max_redeem_points} điểm (1 điểm = {fmt(member.point_value)})</span>
+                  <button className="text-xs text-primary underline" onClick={() => setRedeem(member.max_redeem_points)}>Dùng tối đa</button>
+                </div>
+              )}
+            </div>
+          )}
+          {loyaltyError && <div className="text-xs text-red-700 mt-2">{loyaltyError}</div>}
+        </div>
+
         <div className="card p-3">
           <Row label="Tạm tính" value={fmt(preview.total_amount)} />
+          {preview.discount > 0 && <Row label="Giảm nhờ điểm" value={'−' + fmt(preview.discount)} />}
           <Row label={`VAT (${preview.vat_rate}%)`} value={fmt(preview.vat_amount)} />
           <Row label="Cần thanh toán" value={fmt(total)} bold big />
         </div>
 
+        {gateways.length > 0 && (
+          <div>
+            <div className="text-xs font-semibold text-on-surface-variant mb-2">Thanh toán online (QR tự xác nhận)</div>
+            <div className="grid grid-cols-2 gap-2">
+              {gateways.map((g) => (
+                <button key={g.provider} onClick={() => startOnline(g.provider)} disabled={busy}
+                  className="flex items-center gap-2 px-3 py-3 rounded-xl border-2 border-border bg-white hover:border-primary/60 transition">
+                  <Smartphone className="w-4 h-4 text-primary" />
+                  <span className="text-sm font-semibold">{g.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div>
-          <div className="text-xs font-semibold text-on-surface-variant mb-2">Phương thức</div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="text-xs font-semibold text-on-surface-variant mb-2">Thu tại quầy</div>
+          <div className="grid grid-cols-3 gap-2">
             {PAY_METHODS.map(m => (
               <button key={m.key} onClick={() => setMethod(m.key)}
                 className={
@@ -342,16 +518,12 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
           </div>
 
           {method === 'transfer' && (
-          <div className="flex flex-col items-center bg-surface-low rounded-xl p-3 mt-3 border border-border-soft">
-            <p className="text-xs text-muted mb-2">Quét mã để chuyển khoản</p>
-            <img
-              src="/qr-transfer.png"
-              alt="QR chuyển khoản MB Bank"
-              className="w-64 max-w-full rounded-lg"
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-            />
-          </div>
-        )}
+            <div className="flex flex-col items-center bg-surface-low rounded-xl p-3 mt-3 border border-border-soft">
+              <p className="text-xs text-muted mb-2">Quét mã để chuyển khoản</p>
+              <img src="/qr-transfer.png" alt="QR chuyển khoản" className="w-64 max-w-full rounded-lg"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+            </div>
+          )}
         </div>
 
         <div>
@@ -374,7 +546,7 @@ function CheckoutModal({ table, order, preview, onClose, onDone }) {
 
         <button onClick={onConfirm} disabled={busy}
           className="btn-primary w-full h-12 text-base">
-          {busy ? 'Đang xử lý…' : 'Xác nhận thanh toán'}
+          {busy ? 'Đang xử lý…' : <><CheckCircle2 className="w-4 h-4" /> Xác nhận đã thu</>}
         </button>
       </div>
     </Modal>

@@ -2,8 +2,8 @@
 
 **Kiến trúc Modular Monolith · Docker Compose · Lưu trữ MinIO/S3/R2 · Triển khai VPS với Cloudflare**
 
-[![Modules](https://img.shields.io/badge/module-8-orange)]()
-[![Tests](https://img.shields.io/badge/ki%E1%BB%83m%20th%E1%BB%AD-109%20%C4%91%E1%BA%A1t-brightgreen)]()
+[![Modules](https://img.shields.io/badge/module-13-orange)]()
+[![Tests](https://img.shields.io/badge/ki%E1%BB%83m%20th%E1%BB%AD-221%20%C4%91%E1%BA%A1t-brightgreen)]()
 [![Node](https://img.shields.io/badge/node-20-green)]()
 [![PostgreSQL](https://img.shields.io/badge/postgresql-16-blue)]()
 
@@ -13,6 +13,7 @@
 
 | Tệp | Nội dung |
 |---|---|
+| 🆕 **[docs/TINH_NANG_MO_RONG.md](docs/TINH_NANG_MO_RONG.md)** | Màn hình bếp, VNPay/MoMo, đặt bàn, kho, thành viên · kết quả kiểm thử tải · kiểm tra sau khi lên VPS |
 | 📘 **[BAO_CAO_DU_AN.md](BAO_CAO_DU_AN.md)** | **Báo cáo dự án đầy đủ** — yêu cầu chức năng/phi chức năng, sơ đồ phân rã chức năng, thiết kế hệ thống, ERD và từ điển dữ liệu |
 | 🚀 **[DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md)** | **Khuyến nghị:** id.vn + Cloudflare (DNS, Origin CA) + R2 + GHCR + GitHub Actions → VPS/EC2 |
 | 📦 [DEPLOYMENT.md](DEPLOYMENT.md) | Cách cũ: build trên VPS, MinIO, Let's Encrypt |
@@ -37,7 +38,9 @@ docker compose up -d --build
 | Bản đồ kiến trúc | http://localhost:3000/api/architecture |
 | Kho ảnh (s3rver, không có giao diện quản trị) | http://localhost:9000 |
 
-**Tài khoản mẫu** (mật khẩu `123`): `admin` · `cashier` · `waiter`
+**Tài khoản mẫu** (mật khẩu `123`): `admin` · `cashier` · `waiter` · `kitchen`
+
+Trang công khai cho khách: `/order/<qr_slug>` (gọi món tại bàn) · `/reserve` (đặt bàn trước)
 
 > ⚠️ Đổi mật khẩu và đặt `SEED_ON_BOOT=false` trước khi dùng thật.
 
@@ -52,10 +55,11 @@ docker compose up -d --build
 
 ## Kiến trúc
 
-### Tám module nghiệp vụ
+### Mười ba module nghiệp vụ
 
 ```
 identity → dining → catalog → ordering → billing → analytics → auditing → guest-access
+         → kitchen → loyalty → payment-gateway → reservation → inventory
 ```
 
 | Module | Vai trò | Bảng sở hữu |
@@ -68,6 +72,11 @@ identity → dining → catalog → ordering → billing → analytics → audit
 | `guest-access` | Phiên khách QR, lịch sử gọi món | `guest_sessions`, `guest_order_requests` |
 | `analytics` | Báo cáo doanh thu (CQRS read model) | `analytics_revenue_hourly`, `analytics_item_sales` |
 | `auditing` | Nhật ký hoạt động | `activity_logs` |
+| `kitchen` | Màn hình bếp (KDS) | *(đọc qua contract của `ordering`)* |
+| `payment-gateway` | VNPay / MoMo: QR, IPN có chữ ký, tự lập hoá đơn | `payment_transactions` |
+| `reservation` | Đặt bàn trước, tự xếp bàn, chống chồng giờ | `reservations` |
+| `inventory` | Nguyên liệu, định mức, tự trừ kho khi bán | `inventory_ingredients`, `inventory_recipes`, `inventory_movements` |
+| `loyalty` | Tích / đổi điểm theo SĐT, hạng thành viên | `loyalty_members`, `loyalty_transactions` |
 
 ### Ba cơ chế giữ ranh giới module
 
@@ -115,11 +124,19 @@ modules/ordering/
 - Xem thực đơn, tìm kiếm, lọc theo danh mục
 - **"Đơn của tôi"** — lịch sử từng lần gửi, trạng thái từng món, lý do bị từ chối
 - Nhân viên duyệt → màn hình tự cập nhật, không cần F5
+- **Đặt bàn trước online** (`/reserve`): chọn giờ còn trống, nhận mã, tra cứu/huỷ bằng mã + SĐT
+- Thanh toán bằng **QR VNPay / MoMo** do thu ngân tạo
+
+### 👨‍🍳 Bếp
+
+- **Màn hình bếp**: phiếu theo bàn, *chờ nấu → đang nấu → ra món*, báo món trễ, âm báo món mới
+- Tổng hợp "cần làm theo món" để nấu gộp; nhập hàng, báo huỷ nguyên liệu
 
 ### 🧑‍🍳 Nhân viên phục vụ
 
 - Sơ đồ bàn theo khu vực, trạng thái thời gian thực
 - Mở đơn, thêm/sửa/xoá món
+- Nhận thông báo khi bếp ra món; quản lý lượt đặt bàn trong ngày
 - **Duyệt hoặc từ chối món khách gọi qua QR** (cả lượt hoặc từng món)
 
 ### 💵 Thu ngân
@@ -127,12 +144,17 @@ modules/ordering/
 - Thanh toán, VAT, giảm giá, tiền thừa, 9 phương thức thanh toán
 - **Bị chặn thanh toán khi đơn còn món khách gọi chưa duyệt**
 - Chuyển bàn, dọn bàn, thống kê ca
+- **Thanh toán online VNPay / MoMo**: hiện QR, tự chuyển sang hoá đơn khi tiền về
+- **Khách thân thiết**: tra điểm theo SĐT, đổi điểm trừ thẳng vào hoá đơn
+- Xác nhận / check-in khách đặt bàn trước
 
 ### ⚙️ Quản trị viên
 
 - Quản lý nhân viên, thực đơn (có ảnh), bàn và mã QR
 - Dashboard doanh thu, món bán chạy, biểu đồ theo giờ
 - Nhật ký hoạt động tự động, tra cứu theo đối tượng
+- **Kho**: nguyên liệu, định mức món, số phần còn làm được, sổ kho
+- **Thành viên**, **giao dịch online** (đối soát giao dịch cần kiểm tra)
 
 ---
 
@@ -158,15 +180,18 @@ docker compose logs -f backend
 
 cd back-end
 npm run dev                  # tự động tải lại
-npm test                     # 24 kiểm thử đơn vị (94 ms)
+npm test                     # 39 kiểm thử đơn vị
 npm run check:boundaries     # kiểm tra ranh giới module
 npm run arch:graph           # sinh sơ đồ kiến trúc từ mã nguồn
 npm run verify               # ranh giới + kiểm thử đơn vị
-node tests/e2e-smoke.js      # 75 kiểm thử đầu-cuối
+node tests/e2e-smoke.js      # 91 kiểm thử đầu-cuối
 node tests/realtime-smoke.js # 10 kiểm thử WebSocket
+npm run test:features        # 74 kiểm thử đầu-cuối tính năng mới
+npm run test:load            # kiểm thử tải (xem docs/TINH_NANG_MO_RONG.md)
 
 # ─── Production ───────────────────────────────────────────
 ./deploy/deploy.sh           # triển khai có tự kiểm chứng + đường lùi
+./deploy/verify-vps.sh <ten-mien>  # kiểm tra hệ thống đã chạy trên tên miền thật
 ```
 
 ---
@@ -194,10 +219,13 @@ Chi tiết (kèm lệnh `rclone` chuyển dữ liệu cũ): [DEPLOYMENT.md mục
 
 | Loại | Số ca | Thời gian | Lệnh |
 |---|:---:|---|---|
-| Đơn vị — tầng domain | 24 | 94 ms | `npm test` |
+| Đơn vị — tầng domain | 39 | < 1 s | `npm test` |
 | Ranh giới kiến trúc | 5 quy tắc / 78 tệp | < 1 s | `npm run check:boundaries` |
-| Đầu-cuối API | 75 | ~8 s | `node tests/e2e-smoke.js` |
+| Đầu-cuối API | 91 | ~8 s | `node tests/e2e-smoke.js` |
+| Đồng thời (khoá, chống trùng) | 7 | ~3 s | `node tests/concurrency-smoke.js` |
 | Thời gian thực | 10 | ~5 s | `node tests/realtime-smoke.js` |
+| Đầu-cuối tính năng mới | 74 | ~10 s | `npm run test:features` |
+| Kiểm thử tải | 7 kịch bản | ~2 phút | `npm run test:load` |
 
 ---
 

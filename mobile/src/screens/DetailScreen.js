@@ -14,11 +14,12 @@ import { toast, useConfirm } from '../components/Notify';
 const ITEM_STATUS = {
   pending_confirm: { label: 'Chờ xác nhận', bg: '#fef3c7', fg: '#92400e' },
   confirmed:       { label: 'Đã xác nhận',  bg: '#d1fae5', fg: '#065f46' },
+  cooking:         { label: 'Bếp đang nấu', bg: '#ffedd5', fg: '#9a3412' },
   served:          { label: 'Đã phục vụ',   bg: '#ccfbf1', fg: '#115e59' },
   rejected:        { label: 'Từ chối',      bg: '#fee2e2', fg: '#b91c1c' },
   cancelled:       { label: 'Đã huỷ',       bg: '#f1f5f9', fg: '#475569' },
 };
-const BILLABLE = ['confirmed', 'served'];
+const BILLABLE = ['confirmed', 'cooking', 'served'];
 const LOCKED = ['rejected', 'cancelled']; // server không cho sửa các món này
 
 export default function DetailScreen({ route, navigation }) {
