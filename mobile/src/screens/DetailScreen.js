@@ -9,9 +9,22 @@ import { useRealtime } from '../socket';
 import { colors, fmt } from '../theme';
 import { toast, useConfirm } from '../components/Notify';
 
+// Tiền KHÔNG tính ở đây: mọi con số lấy từ POST /api/invoices/preview, cùng công
+// thức với lúc lập hoá đơn (chỉ món confirmed/served, thuế suất của server) — T12-H2.
+const ITEM_STATUS = {
+  pending_confirm: { label: 'Chờ xác nhận', bg: '#fef3c7', fg: '#92400e' },
+  confirmed:       { label: 'Đã xác nhận',  bg: '#d1fae5', fg: '#065f46' },
+  served:          { label: 'Đã phục vụ',   bg: '#ccfbf1', fg: '#115e59' },
+  rejected:        { label: 'Từ chối',      bg: '#fee2e2', fg: '#b91c1c' },
+  cancelled:       { label: 'Đã huỷ',       bg: '#f1f5f9', fg: '#475569' },
+};
+const BILLABLE = ['confirmed', 'served'];
+const LOCKED = ['rejected', 'cancelled']; // server không cho sửa các món này
+
 export default function DetailScreen({ route, navigation }) {
   const table = route.params?.table;
   const [order, setOrder] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(false);
   const confirm = useConfirm();
 
@@ -21,6 +34,7 @@ export default function DetailScreen({ route, navigation }) {
     try {
       const o = await Api.getOpenOrderForTable(table.id);
       setOrder(o);
+      setPreview(o?.items?.length ? await Api.previewCheckout(o.id).catch(() => null) : null);
     } catch (e) {
       toast.err('Lỗi tải đơn', e.message);
     } finally { setLoading(false); }
@@ -47,9 +61,6 @@ export default function DetailScreen({ route, navigation }) {
   useEffect(() => () => { if (reloadRef.current) clearTimeout(reloadRef.current); }, []);
 
   const items = order?.items || [];
-  const sub = items.reduce((s,i)=> s + Number(i.price)*i.quantity, 0);
-  const vat = Math.round(sub * 0.08);
-  const total = sub + vat;
 
   const inc = async (it) => {
     try { await Api.updateOrderItem(order.id, it.id, { quantity: it.quantity+1 }); load(); }
@@ -113,12 +124,22 @@ export default function DetailScreen({ route, navigation }) {
                 <Text style={s.orderCode}>{order.code}</Text>
                 <Text style={s.orderTime}>{new Date(order.created_at).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})}</Text>
               </View>
-              {items.map((it) => (
+              {items.map((it) => {
+                const st = ITEM_STATUS[it.status] || { label: it.status, bg: '#f1f5f9', fg: '#475569' };
+                const billable = BILLABLE.includes(it.status);
+                return (
                 <View key={it.id} style={s.itemRow}>
                   <View style={{flex:1}}>
-                    <Text style={s.itemName}>{it.item_name}</Text>
-                    <Text style={s.itemPrice}>{fmt(it.price)} × {it.quantity} = <Text style={{color: colors.primary, fontWeight:'700'}}>{fmt(Number(it.price)*it.quantity)}</Text></Text>
+                    <View style={s.nameRow}>
+                      <Text style={[s.itemName, !billable && s.struck]} numberOfLines={1}>{it.item_name}</Text>
+                      <Text style={[s.statusChip, { backgroundColor: st.bg, color: st.fg }]}>{st.label}</Text>
+                    </View>
+                    <Text style={s.itemPrice}>
+                      {fmt(it.price)} × {it.quantity} = <Text style={billable ? {color: colors.primary, fontWeight:'700'} : s.struck}>{fmt(it.total_price)}</Text>
+                      {!billable ? '  (không tính tiền)' : ''}
+                    </Text>
                   </View>
+                  {!LOCKED.includes(it.status) && (
                   <View style={s.itemActions}>
                     <TouchableOpacity style={s.qtyBtn} onPress={() => dec(it)}>
                       <Ionicons name="remove" size={16} color={colors.onSurface}/>
@@ -131,8 +152,10 @@ export default function DetailScreen({ route, navigation }) {
                       <Ionicons name="trash-outline" size={16} color={colors.error}/>
                     </TouchableOpacity>
                   </View>
+                  )}
                 </View>
-              ))}
+                );
+              })}
             </View>
           </>
         )}
@@ -140,14 +163,27 @@ export default function DetailScreen({ route, navigation }) {
 
       {order && items.length > 0 && (
         <View style={s.footer}>
-          <View style={s.row}><Text style={s.smTxt}>Tạm tính</Text><Text style={s.smVal}>{fmt(sub)}</Text></View>
-          <View style={s.row}><Text style={s.smTxt}>VAT (8%)</Text><Text style={s.smVal}>{fmt(vat)}</Text></View>
-          <View style={[s.row, s.totalRow]}>
-            <Text style={s.totalTxt}>Tổng cộng</Text>
-            <Text style={s.totalVal}>{fmt(total)}</Text>
-          </View>
-          <TouchableOpacity style={s.payBtn}
-            onPress={() => navigation.navigate('Payment', { order, table, sub, vat, total })}>
+          {!preview ? (
+            <Text style={[s.smTxt, { textAlign:'center' }]}>Đang tính tiền…</Text>
+          ) : (
+            <>
+              <View style={s.row}><Text style={s.smTxt}>Tạm tính ({preview.billable_count} món được tính)</Text><Text style={s.smVal}>{fmt(preview.total_amount)}</Text></View>
+              <View style={s.row}><Text style={s.smTxt}>VAT ({preview.vat_rate}%)</Text><Text style={s.smVal}>{fmt(preview.vat_amount)}</Text></View>
+              <View style={[s.row, s.totalRow]}>
+                <Text style={s.totalTxt}>Tổng cộng</Text>
+                <Text style={s.totalVal}>{fmt(preview.final_amount)}</Text>
+              </View>
+              {preview.pending_count > 0 && (
+                <Text style={s.pendingNote}>
+                  Chưa tính {preview.pending_count} món chờ xác nhận ({fmt(preview.pending_amount)}).
+                </Text>
+              )}
+              {!preview.can_checkout && <Text style={s.blocked}>{preview.blocked_reason}</Text>}
+            </>
+          )}
+          <TouchableOpacity style={[s.payBtn, !preview?.can_checkout && { opacity: 0.5 }]}
+            disabled={!preview?.can_checkout}
+            onPress={() => navigation.navigate('Payment', { order, table, preview })}>
             <Ionicons name="cash-outline" size={18} color="#fff"/>
             <Text style={s.payTxt}>Thanh toán</Text>
           </TouchableOpacity>
@@ -172,7 +208,12 @@ const s = StyleSheet.create({
   orderCode:{ fontFamily: 'monospace', fontSize:11, color: colors.onSurfaceVariant, fontWeight:'700' },
   orderTime:{ fontSize:11, color: colors.muted },
   itemRow:{ flexDirection:'row', alignItems:'center', padding:12, gap:8, borderTopWidth:1, borderTopColor: colors.borderSoft },
-  itemName:{ fontWeight:'600', color: colors.onSurface, fontSize:14 },
+  itemName:{ fontWeight:'600', color: colors.onSurface, fontSize:14, flexShrink:1 },
+  nameRow:{ flexDirection:'row', alignItems:'center', gap:6 },
+  statusChip:{ fontSize:10, fontWeight:'600', paddingHorizontal:6, paddingVertical:2, borderRadius:99, overflow:'hidden' },
+  struck:{ textDecorationLine:'line-through', color: colors.muted },
+  pendingNote:{ fontSize:12, color:'#92400e' },
+  blocked:{ fontSize:12, color:'#b91c1c', backgroundColor:'#fef2f2', padding:8, borderRadius:8 },
   itemPrice:{ color: colors.muted, fontSize:11, marginTop:2 },
   itemActions:{ flexDirection:'row', alignItems:'center', gap:6 },
   qtyBtn:{ width:32, height:32, borderRadius:99, backgroundColor: colors.surfaceContainer, alignItems:'center', justifyContent:'center' },

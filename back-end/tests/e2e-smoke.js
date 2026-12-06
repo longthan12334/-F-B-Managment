@@ -228,17 +228,40 @@ async function main() {
   check('CHẶN thanh toán khi còn món chờ duyệt → 409', blocked.status === 409,
     `nhận ${blocked.status}: ${blocked.body?.message}`);
 
+  // Màn thanh toán hiển thị số do server tính, không tự cộng ở client (T12-H2)
+  const preview = (body, token = cashier.token) => api('POST', '/api/invoices/preview', { token, body });
+  const pvBlocked = await preview({ order_id: order.id });
+  const pb = pvBlocked.body?.data;
+  check('Xem trước khi còn món chờ duyệt → can_checkout=false kèm lý do',
+    pvBlocked.status === 200 && pb?.can_checkout === false && Boolean(pb?.blocked_reason),
+    `nhận ${pvBlocked.status}: ${JSON.stringify(pvBlocked.body).slice(0, 200)}`);
+  check('Xem trước không tính món chờ duyệt và món bị từ chối',
+    pb?.total_amount === expected1 && pb?.pending_count === 1 && pb?.pending_amount === dish3.price,
+    `nhận total ${pb?.total_amount}, chờ duyệt ${pb?.pending_count} món / ${pb?.pending_amount}`);
+  check('waiter không được xem trước thanh toán → 403',
+    (await preview({ order_id: order.id }, waiter.token)).status === 403);
+
   await api('POST', `/api/orders/guest-requests/${submit3.body.data.request_id}/review`,
     { token: cashier.token, body: { approve: true } });
 
   const finalTotal = expected1 + dish3.price;
+  const pv = (await preview({ order_id: order.id })).body?.data;
+  check('Xem trước sau khi duyệt hết → thanh toán được', pv?.can_checkout === true && pv?.total_amount === finalTotal,
+    `nhận ${JSON.stringify(pv).slice(0, 200)}`);
+
+  // Gửi đúng như web/mobile sau khi sửa: không có cashier_name, không có vat_rate
   const checkout = await api('POST', '/api/invoices', {
     token: cashier.token,
-    body: { order_id: order.id, cashier_name: 'Trần Thị Lan', vat_rate: 8,
-            payment_method: 'cash', paid_amount: 10_000_000 },
+    body: { order_id: order.id, payment_method: 'cash', paid_amount: 10_000_000 },
   });
   const invoice = checkout.body?.data;
   check('Thanh toán thành công', checkout.status === 201, JSON.stringify(checkout.body).slice(0, 200));
+  check('Số tiền xem trước khớp hoá đơn',
+    invoice?.vat_amount === pv?.vat_amount && invoice?.final_amount === pv?.final_amount,
+    `xem trước ${pv?.final_amount}, hoá đơn ${invoice?.final_amount}`);
+  check('Hoá đơn ghi tên thu ngân thật',
+    Boolean(cashier.user?.full_name) && invoice?.cashier_name === cashier.user.full_name,
+    `kỳ vọng "${cashier.user?.full_name}", nhận "${invoice?.cashier_name}"`);
   check('Tiền hàng đúng', invoice?.total_amount === finalTotal,
     `kỳ vọng ${finalTotal}, nhận ${invoice?.total_amount}`);
   check('VAT 8% tính đúng', invoice?.vat_amount === Math.round(finalTotal * 0.08),

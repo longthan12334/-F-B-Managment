@@ -28,6 +28,7 @@ Bảng tổng hợp 46 endpoint kèm quyền hạn: xem
 | *(không có)* | **`GET /api/guest-requests/pending`** | ⭐ Hàng đợi yêu cầu chờ duyệt |
 | *(không có)* | `GET /api/architecture` | Bản đồ module sinh từ mã nguồn |
 | *(không có)* | `POST /api/tables/:id/rotate-qr` | Cấp lại mã QR cho bàn |
+| *(không có)* | **`POST /api/invoices/preview`** | Xem trước số tiền phải thu (cùng công thức với thanh toán, không ghi gì). Màn thanh toán web/mobile hiển thị số này thay vì tự tính |
 
 ## Hai loại xác thực
 

@@ -216,6 +216,8 @@ export const Api = {
   moveOrder: (id, toTableId) => request('/orders/' + id + '/move',
     { method: 'POST', body: { to_table_id: toTableId } }),
   checkout: (id, payload) => request('/orders/' + id + '/checkout', { method:'POST', body: payload }),
+  // Số tiền phải thu do server tính (chỉ món confirmed/served, thuế suất của server) — T12-H2
+  previewCheckout: (orderId) => request('/invoices/preview', { method:'POST', body: { order_id: orderId } }),
   // Invoices
   listInvoices: (q) => request('/invoices', { query: q }),
   getInvoice: (id) => request('/invoices/' + id),

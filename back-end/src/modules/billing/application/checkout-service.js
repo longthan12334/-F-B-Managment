@@ -19,6 +19,60 @@ const { config } = require('../../../shared/config');
 const EVENTS = require('../../../platform/events/event-names');
 const bus = require('../../../platform/events/event-bus');
 
+/** Các dòng được tính tiền và tổng của chúng — dùng chung cho thanh toán và xem trước. */
+function billableOf(items) {
+  const billable = items.filter((i) => ordering.BILLABLE_ITEM_STATUSES.includes(i.status));
+  const subtotal = billable.reduce((s, i) => s + Number(i.total_price), 0);
+  return { billable, subtotal };
+}
+
+/**
+ * Xem trước số tiền phải thu, KHÔNG ghi gì (T12-H2). Màn thanh toán hiển thị
+ * đúng các con số này thay vì tự cộng ở client, nên con số thu ngân đọc luôn
+ * khớp hoá đơn sẽ lập: cùng cách lọc món, cùng computeTotals, cùng thuế suất.
+ *
+ * Không ném lỗi khi đơn chưa thanh toán được (còn món chờ duyệt, chưa có món
+ * nào được xác nhận…) mà trả `can_checkout: false` + lý do để màn hình chỉ ra.
+ */
+async function previewCheckout(orderId, input = {}) {
+  const order = await ordering.getOrderRaw(orderId);
+  if (!order) throw AppError.notFound('Đơn hàng không tồn tại');
+
+  const items = await ordering.getOrderItems(orderId);
+  const { billable, subtotal } = billableOf(items);
+  const pending = items.filter((i) => i.status === ordering.ITEM_STATUS.PENDING_CONFIRM);
+
+  let blockedReason = null;
+  try {
+    ordering.assertReadyForCheckout(order, items);
+  } catch (err) {
+    if (!(err instanceof AppError)) throw err;
+    blockedReason = err.message;
+  }
+
+  const totals = domain.computeTotals({
+    subtotal,
+    discount: input.discount,
+    vatRate: config.business.defaultVatRate,
+  });
+
+  return {
+    order_id: order.id,
+    order_code: order.code,
+    table_code: order.table_code,
+    total_amount: totals.total_amount,
+    discount: totals.discount,
+    vat_rate: totals.vat_rate,
+    vat_amount: totals.vat_amount,
+    final_amount: totals.final_amount,
+    billable_count: billable.length,
+    pending_count: pending.length,
+    pending_amount: pending.reduce((s, i) => s + Number(i.total_price), 0),
+    can_checkout: blockedReason === null,
+    blocked_reason: blockedReason,
+  };
+}
+
 async function checkout(orderId, input, cashier) {
   domain.assertValidPaymentMethod(input.payment_method);
 
@@ -39,8 +93,7 @@ async function checkout(orderId, input, cashier) {
     // 2) Kiểm tra điều kiện: đơn còn mở & không còn món khách gọi chờ duyệt
     ordering.assertReadyForCheckout(order, items);
 
-    const billable = items.filter((i) => ordering.BILLABLE_ITEM_STATUSES.includes(i.status));
-    const subtotal = billable.reduce((s, i) => s + Number(i.total_price), 0);
+    const { billable, subtotal } = billableOf(items);
 
     // 3) Tính tiền (hàm thuần tuý trong domain)
     const totals = domain.computeTotals({
@@ -110,4 +163,4 @@ async function listInvoices(filters) {
   return withItems.map((inv) => domain.toView(inv, inv.items));
 }
 
-module.exports = { checkout, getInvoice, listInvoices };
+module.exports = { checkout, previewCheckout, getInvoice, listInvoices };

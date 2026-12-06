@@ -23,6 +23,23 @@ const checkoutSchema = {
   paid_amount:    { type: 'number', min: 0 },
 };
 
+const previewSchema = {
+  order_id: { required: true, type: 'uuid' },
+  discount: { type: 'number', min: 0 },
+};
+
+/**
+ * Xem trước số tiền phải thu của một đơn (không ghi gì). Màn thanh toán web và
+ * mobile hiển thị các con số này thay vì tự tính ở client (T12-H2).
+ */
+router.post('/preview',
+  identity.requirePermission('invoice.checkout'),
+  validateBody(previewSchema),
+  asyncHandler(async (req, res) =>
+    ok(res, await service.previewCheckout(req.body.order_id, req.body))
+  )
+);
+
 /** Lập hoá đơn & thu tiền cho một đơn đang mở. */
 router.post('/',
   identity.requirePermission('invoice.checkout'),

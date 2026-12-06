@@ -410,6 +410,28 @@ function buildPaths() {
         },
       },
     },
+    '/api/invoices/preview': {
+      post: {
+        tags: ['billing'], summary: 'Xem trước số tiền phải thu (không lập hoá đơn)', security: bearer,
+        description: 'Cùng công thức với POST /api/invoices: chỉ món confirmed/served, thuế suất lấy từ cấu hình server. '
+          + 'Không ném 409 khi chưa thanh toán được mà trả can_checkout=false kèm blocked_reason.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object',
+          required: ['order_id'],
+          properties: { order_id: { type: 'string', format: 'uuid' }, discount: { type: 'number' } } } } } },
+        responses: {
+          200: okResponse('Số tiền xem trước', { type: 'object', properties: {
+            order_id: { type: 'string', format: 'uuid' }, order_code: { type: 'string' }, table_code: { type: 'string' },
+            total_amount: { type: 'integer', description: 'Tiền các món được tính (confirmed/served)' },
+            discount: { type: 'integer' }, vat_rate: { type: 'number' }, vat_amount: { type: 'integer' },
+            final_amount: { type: 'integer', description: 'Số tiền phải thu' },
+            billable_count: { type: 'integer' }, pending_count: { type: 'integer' },
+            pending_amount: { type: 'integer', description: 'Tiền món chờ duyệt, CHƯA tính' },
+            can_checkout: { type: 'boolean' }, blocked_reason: { type: 'string', nullable: true },
+          } }),
+          404: errorResponse('Đơn không tồn tại'),
+        },
+      },
+    },
 
     // ─── guest-access (công khai) ───────────────────────────────────────────
     '/api/public/table/{qrKey}': {

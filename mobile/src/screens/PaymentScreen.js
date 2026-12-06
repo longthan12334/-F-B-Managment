@@ -4,13 +4,13 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Modal, Image } fr
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Api } from '../api';
-import { useAuth } from '../AuthContext';
 import { colors, fmt, PAY_METHODS, PAY_LABELS } from '../theme';
 import { toast } from '../components/Notify';
 
 export default function PaymentScreen({ route, navigation }) {
-  const { order, table, sub, vat, total } = route.params || {};
-  const { user } = useAuth();
+  // Số tiền do server tính (POST /api/invoices/preview), truyền từ DetailScreen — T12-H2
+  const { order, table, preview } = route.params || {};
+  const total = preview?.final_amount || 0;
   const [method, setMethod] = useState('cash');
   const [paid, setPaid] = useState(String(total || 0));
   const [busy, setBusy] = useState(false);
@@ -32,10 +32,10 @@ export default function PaymentScreen({ route, navigation }) {
     if (paidNum < total) { toast.info('Khách trả chưa đủ', `Còn thiếu ${fmt(total - paidNum)}`); return; }
     setBusy(true);
     try {
+      // Không gửi cashier_name / vat_rate: server lấy tên từ tài khoản đăng nhập
+      // và thuế suất từ cấu hình (T12-H2)
       const inv = await Api.checkout(order.id, {
-        cashier_name: user?.full_name || 'Thu ngân',
         payment_method: method,
-        vat_rate: 8,
         discount: 0,
         paid_amount: paidNum,
       });
@@ -57,8 +57,8 @@ export default function PaymentScreen({ route, navigation }) {
         {/* Bill summary */}
         <View style={s.card}>
           <View style={s.row}><Text style={s.muted}>Bàn</Text><Text style={s.bold}>{table.code}</Text></View>
-          <View style={s.row}><Text style={s.muted}>Tạm tính</Text><Text>{fmt(sub)}</Text></View>
-          <View style={s.row}><Text style={s.muted}>VAT (8%)</Text><Text>{fmt(vat)}</Text></View>
+          <View style={s.row}><Text style={s.muted}>Tạm tính</Text><Text>{fmt(preview?.total_amount)}</Text></View>
+          <View style={s.row}><Text style={s.muted}>VAT ({preview?.vat_rate}%)</Text><Text>{fmt(preview?.vat_amount)}</Text></View>
           <View style={[s.row, s.totalRow]}>
             <Text style={s.bold}>Cần thanh toán</Text>
             <Text style={s.totalVal}>{fmt(total)}</Text>

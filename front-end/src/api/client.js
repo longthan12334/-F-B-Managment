@@ -205,6 +205,8 @@ export const Api = {
   // ─── Thanh toán ──────────────────────────────────────────────────────
   // v3: endpoint chính là POST /invoices (hoá đơn thuộc module billing).
   checkout: (orderId, p) => request('/invoices', { method: 'POST', body: { ...p, order_id: orderId } }),
+  // Số tiền phải thu do server tính (chỉ món confirmed/served, thuế suất của server) — T12-H2
+  previewCheckout: (orderId) => request('/invoices/preview', { method: 'POST', body: { order_id: orderId } }),
 
   // ─── Invoices ────────────────────────────────────────────────────────
   listInvoices: (q)  => request('/invoices', { query: q }),

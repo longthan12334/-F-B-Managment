@@ -13,7 +13,18 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/Confirm';
 import { useSocket } from '../hooks/useSocket';
 
-const VAT_RATE = 0.08;
+// Tiền KHÔNG tính ở đây: mọi con số lấy từ POST /api/invoices/preview, cùng công
+// thức với lúc lập hoá đơn (chỉ món confirmed/served, thuế suất của server) — T12-H2.
+const ITEM_STATUS = {
+  pending_confirm: { label: 'Chờ xác nhận', cls: 'bg-amber-100 text-amber-800' },
+  confirmed:       { label: 'Đã xác nhận',  cls: 'bg-emerald-100 text-emerald-800' },
+  served:          { label: 'Đã phục vụ',   cls: 'bg-teal-100 text-teal-800' },
+  rejected:        { label: 'Từ chối',      cls: 'bg-red-100 text-red-700' },
+  cancelled:       { label: 'Đã huỷ',       cls: 'bg-slate-100 text-slate-600' },
+};
+const BILLABLE = ['confirmed', 'served'];
+const LOCKED = ['rejected', 'cancelled']; // server không cho sửa các món này
+
 const PAY_METHODS = [
   { key: 'cash',     label: 'Tiền mặt',     icon: Banknote },
   { key: 'transfer', label: 'Chuyển khoản', icon: QrCode },
@@ -28,6 +39,7 @@ export default function CashierDetail() {
 
   const [table, setTable] = useState(null);
   const [order, setOrder] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showCheckout, setShowCheckout] = useState(false);
 
@@ -42,10 +54,10 @@ export default function CashierDetail() {
         return;
       }
       setTable(t);
-      try {
-        const o = await Api.getOpenOrderForTable(t.id);
-        setOrder(o);
-      } catch { setOrder(null); }
+      let o = null;
+      try { o = await Api.getOpenOrderForTable(t.id); } catch { o = null; }
+      setOrder(o);
+      setPreview(o?.items?.length ? await Api.previewCheckout(o.id).catch(() => null) : null);
     } catch (e) {
       toast.err('Lỗi tải dữ liệu', e.message);
     } finally { setLoading(false); }
@@ -62,9 +74,6 @@ export default function CashierDetail() {
   });
 
   const items = order?.items || [];
-  const sub   = items.reduce((s, i) => s + Number(i.price) * i.quantity, 0);
-  const vat   = Math.round(sub * VAT_RATE);
-  const total = sub + vat;
 
   const inc = async (it) => {
     try { await Api.updateOrderItem(order.id, it.id, { quantity: it.quantity + 1 }); load(); }
@@ -135,41 +144,75 @@ export default function CashierDetail() {
                 {new Date(order.created_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
               </span>
             </div>
-            {items.map((it, idx) => (
+            {items.map((it, idx) => {
+              const st = ITEM_STATUS[it.status] || { label: it.status, cls: 'bg-slate-100 text-slate-600' };
+              const billable = BILLABLE.includes(it.status);
+              return (
               <div key={it.id}
                 className={'px-4 py-3 flex items-center gap-3 ' + (idx > 0 ? 'border-t border-border-soft' : '')}>
                 <div className="flex-1 min-w-0">
-                  <div className="font-semibold text-on-surface truncate">{it.item_name}</div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={'font-semibold truncate ' + (billable ? 'text-on-surface' : 'text-muted line-through')}>
+                      {it.item_name}
+                    </span>
+                    <span className={'shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ' + st.cls}>{st.label}</span>
+                  </div>
                   <div className="text-xs text-muted mt-0.5">
-                    {fmt(it.price)} × {it.quantity} = <span className="text-primary font-bold">{fmt(Number(it.price) * it.quantity)}</span>
+                    {fmt(it.price)} × {it.quantity} ={' '}
+                    <span className={billable ? 'text-primary font-bold' : 'line-through'}>{fmt(it.total_price)}</span>
+                    {!billable && <span className="ml-1">(không tính tiền)</span>}
                   </div>
                 </div>
+                {!LOCKED.includes(it.status) && (
                 <div className="flex items-center gap-1">
                   <IconBtn onClick={() => dec(it)} aria="Giảm"><Minus className="w-4 h-4" /></IconBtn>
                   <span className="w-7 text-center font-bold">{it.quantity}</span>
                   <IconBtn onClick={() => inc(it)} aria="Tăng" primary><Plus className="w-4 h-4" /></IconBtn>
                   <IconBtn onClick={() => del(it)} aria="Xoá" danger><Trash2 className="w-4 h-4" /></IconBtn>
                 </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
-          {/* Totals */}
+          {/* Totals — số do server tính (POST /api/invoices/preview) */}
           <div className="card p-4 mt-4">
-            <Row label="Tạm tính" value={fmt(sub)} />
-            <Row label="VAT (8%)" value={fmt(vat)} />
-            <Row label="Tổng cộng" value={fmt(total)} bold big />
+            {!preview ? (
+              <div className="text-sm text-muted text-center py-2">Đang tính tiền…</div>
+            ) : (
+              <>
+                <Row label={`Tạm tính (${preview.billable_count} món được tính)`} value={fmt(preview.total_amount)} />
+                <Row label={`VAT (${preview.vat_rate}%)`} value={fmt(preview.vat_amount)} />
+                <Row label="Tổng cộng" value={fmt(preview.final_amount)} bold big />
+                {preview.pending_count > 0 && (
+                  <div className="text-xs text-amber-800 mt-2">
+                    Chưa tính {preview.pending_count} món chờ xác nhận ({fmt(preview.pending_amount)}).
+                  </div>
+                )}
+                {!preview.can_checkout && (
+                  <div className="mt-3 text-sm text-red-700 bg-red-50 px-3 py-2 rounded-lg">
+                    {preview.blocked_reason}
+                    {preview.pending_count > 0 && (
+                      <button onClick={() => navigate('/cashier/guest-requests')}
+                        className="block mt-1 font-semibold underline">Mở danh sách món chờ duyệt</button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
             <button onClick={() => setShowCheckout(true)}
-              className="btn-primary w-full mt-3 h-12 text-base">
+              disabled={!preview?.can_checkout}
+              className="btn-primary w-full mt-3 h-12 text-base disabled:opacity-50 disabled:cursor-not-allowed">
               Thanh toán <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </>
       )}
 
-      {showCheckout && (
+      {showCheckout && preview && (
         <CheckoutModal
-          table={table} order={order} sub={sub} vat={vat} total={total}
+          table={table} order={order} preview={preview}
           onClose={() => setShowCheckout(false)}
           onDone={() => { setShowCheckout(false); navigate('/cashier/tables'); }}
         />
@@ -200,7 +243,8 @@ function Row({ label, value, bold, big }) {
 }
 
 // ─── Checkout modal ───────────────────────────────────────────────────────
-function CheckoutModal({ table, order, sub, vat, total, onClose, onDone }) {
+function CheckoutModal({ table, order, preview, onClose, onDone }) {
+  const total = preview.final_amount;
   const [method, setMethod] = useState('cash');
   const [paid, setPaid] = useState(String(total));
   const [busy, setBusy] = useState(false);
@@ -221,10 +265,10 @@ function CheckoutModal({ table, order, sub, vat, total, onClose, onDone }) {
     }
     setBusy(true);
     try {
+      // Không gửi cashier_name / vat_rate: server lấy tên từ tài khoản đăng nhập
+      // và thuế suất từ cấu hình (T12-H2)
       const inv = await Api.checkout(order.id, {
-        cashier_name: 'Thu ngân',
         payment_method: method,
-        vat_rate: 8,
         discount: 0,
         paid_amount: paidNum,
       });
@@ -275,8 +319,8 @@ function CheckoutModal({ table, order, sub, vat, total, onClose, onDone }) {
     <Modal onClose={onClose} title={`Thanh toán bàn ${table.code}`}>
       <div className="space-y-4">
         <div className="card p-3">
-          <Row label="Tạm tính" value={fmt(sub)} />
-          <Row label="VAT (8%)" value={fmt(vat)} />
+          <Row label="Tạm tính" value={fmt(preview.total_amount)} />
+          <Row label={`VAT (${preview.vat_rate}%)`} value={fmt(preview.vat_amount)} />
           <Row label="Cần thanh toán" value={fmt(total)} bold big />
         </div>
 
