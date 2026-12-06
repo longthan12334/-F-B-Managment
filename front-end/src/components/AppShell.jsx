@@ -5,7 +5,7 @@
 // =============================================================================
 import React from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
-import { LayoutGrid, Receipt, BarChart3, User, LogOut, BellRing } from 'lucide-react';
+import { LayoutGrid, Receipt, BarChart3, User, LogOut, BellRing, CalendarDays, ChefHat, Package } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useConfirm } from './Confirm';
 import { useToast } from './Toast';
@@ -14,13 +14,20 @@ const NAV_CASHIER = [
   { to: '/cashier/tables',         label: 'Bàn',       icon: LayoutGrid },
   { to: '/cashier/orders',         label: 'Đơn hàng',  icon: Receipt },
   { to: '/cashier/guest-requests', label: 'Khách gọi', icon: BellRing },
+  { to: '/cashier/reservations',   label: 'Đặt bàn',   icon: CalendarDays },
   { to: '/cashier/stats',          label: 'Thống kê',  icon: BarChart3 },
   { to: '/profile',                label: 'Cá nhân',   icon: User },
 ];
 const NAV_WAITER = [
   { to: '/waiter/tables',         label: 'Bàn',       icon: LayoutGrid },
   { to: '/waiter/guest-requests', label: 'Khách gọi', icon: BellRing },
+  { to: '/waiter/reservations',   label: 'Đặt bàn',   icon: CalendarDays },
   { to: '/profile',               label: 'Cá nhân',   icon: User },
+];
+const NAV_KITCHEN = [
+  { to: '/kitchen',           label: 'Bếp',     icon: ChefHat },
+  { to: '/kitchen/inventory', label: 'Kho',     icon: Package },
+  { to: '/profile',           label: 'Cá nhân', icon: User },
 ];
 
 export default function AppShell() {
@@ -29,7 +36,8 @@ export default function AppShell() {
   const toast = useToast();
   const navigate = useNavigate();
 
-  const navItems = user?.role === 'waiter' ? NAV_WAITER : NAV_CASHIER;
+  const navItems = user?.role === 'waiter' ? NAV_WAITER
+    : user?.role === 'kitchen' ? NAV_KITCHEN : NAV_CASHIER;
 
   const onLogout = async () => {
     const ok = await confirm({

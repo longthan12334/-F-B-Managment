@@ -19,6 +19,7 @@ const ORDER_STATUS = Object.freeze({
 const ITEM_STATUS = Object.freeze({
   PENDING_CONFIRM: 'pending_confirm',
   CONFIRMED: 'confirmed',
+  COOKING: 'cooking',         // bếp đang nấu (màn hình bếp)
   REJECTED: 'rejected',
   SERVED: 'served',
   CANCELLED: 'cancelled',
@@ -27,7 +28,32 @@ const ITEM_STATUS = Object.freeze({
 const ITEM_SOURCE = Object.freeze({ STAFF: 'staff', QR: 'qr' });
 
 /** Các dòng món được TÍNH TIỀN. */
-const BILLABLE_ITEM_STATUSES = [ITEM_STATUS.CONFIRMED, ITEM_STATUS.SERVED];
+const BILLABLE_ITEM_STATUSES = Object.freeze([ITEM_STATUS.CONFIRMED, ITEM_STATUS.COOKING, ITEM_STATUS.SERVED]);
+
+/** Các dòng món bếp phải làm (đã nhận, chưa ra món). */
+const KITCHEN_ITEM_STATUSES = Object.freeze([ITEM_STATUS.CONFIRMED, ITEM_STATUS.COOKING]);
+
+/**
+ * Máy trạng thái của dòng món phía bếp. Đặt ở domain để luật "món chưa duyệt
+ * thì bếp không được nấu" không nằm rải rác trong tầng HTTP.
+ */
+const KITCHEN_TRANSITIONS = Object.freeze({
+  [ITEM_STATUS.CONFIRMED]: [ITEM_STATUS.COOKING, ITEM_STATUS.SERVED],
+  [ITEM_STATUS.COOKING]:   [ITEM_STATUS.SERVED, ITEM_STATUS.CONFIRMED],
+});
+
+function assertKitchenTransition(item, to) {
+  const allowed = KITCHEN_TRANSITIONS[item?.status] || [];
+  if (!allowed.includes(to)) {
+    const labels = {
+      pending_confirm: 'đang chờ duyệt', rejected: 'đã bị từ chối', served: 'đã ra món',
+      cancelled: 'đã huỷ', confirmed: 'chưa nấu', cooking: 'đang nấu',
+    };
+    throw AppError.conflict(
+      `Món "${item?.item_name}" ${labels[item?.status] || item?.status}, không thể chuyển sang "${to}".`
+    );
+  }
+}
 
 /** Đơn đang mở = còn có thể thêm/sửa món. */
 const OPEN_STATUSES = [ORDER_STATUS.PENDING, ORDER_STATUS.SERVING];
@@ -158,6 +184,7 @@ function toSummary(order, items = []) {
 module.exports = {
   ORDER_STATUS, ITEM_STATUS, ITEM_SOURCE,
   OPEN_STATUSES, BILLABLE_ITEM_STATUSES, STATUS_TRANSITIONS,
+  KITCHEN_ITEM_STATUSES, KITCHEN_TRANSITIONS, assertKitchenTransition,
   isOpen, assertOpen, assertTransition, assertValidBasket, assertReadyForCheckout,
   computeTotal, computePendingTotal, hasPendingItems,
   tableStateFor, toView, toSummary,

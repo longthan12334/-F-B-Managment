@@ -175,6 +175,57 @@ const config = Object.freeze({
     currency: 'VND',
   }),
 
+  // Thanh toán online. Mỗi cổng chỉ bật khi đủ khoá; thiếu khoá thì endpoint tạo
+  // giao dịch trả 503 kèm hướng dẫn, phần còn lại của hệ thống vẫn chạy.
+  payment: Object.freeze({
+    // URL công khai của API (để cổng thanh toán gọi IPN/return) và của web
+    // (để chuyển khách/thu ngân về màn hình kết quả sau khi thanh toán).
+    publicApiUrl: (process.env.PUBLIC_API_URL || `http://localhost:${int(process.env.PORT, 3000)}`).replace(/\/+$/, ''),
+    publicWebUrl: (process.env.PUBLIC_WEB_URL || 'http://localhost:8080').replace(/\/+$/, ''),
+    txnTtlMinutes: int(process.env.PAYMENT_TXN_TTL_MINUTES, 15),
+    // Cổng giả lập: chỉ để chạy thử/demo khi chưa có tài khoản sandbox.
+    // Luôn TẮT ở production dù có đặt biến.
+    mockEnabled: !isProd && bool(process.env.PAYMENT_MOCK_ENABLED, true),
+    vnpay: Object.freeze({
+      tmnCode: process.env.VNPAY_TMN_CODE || '',
+      hashSecret: process.env.VNPAY_HASH_SECRET || '',
+      payUrl: process.env.VNPAY_PAY_URL || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+    }),
+    momo: Object.freeze({
+      partnerCode: process.env.MOMO_PARTNER_CODE || '',
+      accessKey: process.env.MOMO_ACCESS_KEY || '',
+      secretKey: process.env.MOMO_SECRET_KEY || '',
+      endpoint: process.env.MOMO_ENDPOINT || 'https://test-payment.momo.vn/v2/gateway/api/create',
+      requestType: process.env.MOMO_REQUEST_TYPE || 'captureWallet',
+    }),
+  }),
+
+  // Khách hàng thân thiết
+  loyalty: Object.freeze({
+    // Cứ mỗi `earnPerAmount` đồng thực trả được 1 điểm (làm tròn xuống)
+    earnPerAmount: int(process.env.LOYALTY_EARN_PER_AMOUNT, 10000),
+    // Giá trị quy đổi của 1 điểm khi trừ vào hoá đơn
+    pointValue: int(process.env.LOYALTY_POINT_VALUE, 1000),
+    // Tối đa bao nhiêu % tạm tính được trả bằng điểm
+    maxRedeemPercent: int(process.env.LOYALTY_MAX_REDEEM_PERCENT, 50),
+  }),
+
+  // Đặt bàn trước
+  reservation: Object.freeze({
+    defaultDurationMinutes: int(process.env.RESERVATION_DURATION_MINUTES, 120),
+    maxDaysAhead: int(process.env.RESERVATION_MAX_DAYS_AHEAD, 30),
+    // Quá giờ hẹn bao nhiêu phút mà khách chưa tới thì coi là "không đến"
+    noShowAfterMinutes: int(process.env.RESERVATION_NO_SHOW_MINUTES, 30),
+    openHour: int(process.env.RESERVATION_OPEN_HOUR, 9),
+    closeHour: int(process.env.RESERVATION_CLOSE_HOUR, 22),
+  }),
+
+  // Màn hình bếp
+  kitchen: Object.freeze({
+    // Món chờ quá số phút này thì bị tô đỏ trên màn hình bếp
+    lateAfterMinutes: int(process.env.KITCHEN_LATE_AFTER_MINUTES, 15),
+  }),
+
   seed: Object.freeze({
     enabled: seedEnabled,
     defaultPassword: seedPassword || '123',

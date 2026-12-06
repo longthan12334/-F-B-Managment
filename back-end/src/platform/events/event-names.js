@@ -35,6 +35,7 @@ const EVENTS = Object.freeze({
   ORDER_ITEMS_ADDED:     'ordering.order.items_added',
   ORDER_ITEM_CONFIRMED:  'ordering.order_item.confirmed',
   ORDER_ITEM_REJECTED:   'ordering.order_item.rejected',
+  ORDER_ITEM_COOKING:    'ordering.order_item.cooking',   // bếp bắt đầu nấu
 
   // ─── billing ─────────────────────────────────────────────────────────────
   INVOICE_ISSUED:        'billing.invoice.issued',
@@ -44,6 +45,23 @@ const EVENTS = Object.freeze({
   GUEST_SESSION_CLOSED:  'guest.session.closed',
   GUEST_REQUEST_SUBMITTED: 'guest.request.submitted',
   GUEST_REQUEST_REVIEWED:  'guest.request.reviewed',
+
+  // ─── payment-gateway (VNPay / MoMo) ──────────────────────────────────────
+  PAYMENT_CREATED:       'payment.transaction.created',
+  PAYMENT_SUCCEEDED:     'payment.transaction.succeeded',
+  PAYMENT_FAILED:        'payment.transaction.failed',
+
+  // ─── reservation (đặt bàn trước) ─────────────────────────────────────────
+  RESERVATION_CREATED:   'reservation.created',
+  RESERVATION_UPDATED:   'reservation.updated',
+
+  // ─── inventory (kho nguyên liệu) ─────────────────────────────────────────
+  INVENTORY_STOCK_CHANGED: 'inventory.stock.changed',
+  INVENTORY_LOW_STOCK:     'inventory.stock.low',
+
+  // ─── loyalty (khách hàng thân thiết) ─────────────────────────────────────
+  LOYALTY_POINTS_EARNED:   'loyalty.points.earned',
+  LOYALTY_POINTS_REDEEMED: 'loyalty.points.redeemed',
 });
 
 module.exports = EVENTS;

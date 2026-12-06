@@ -113,6 +113,30 @@ else
   warn "Chưa cấu hình BACKUP_R2_* — bản sao lưu chỉ nằm trên chính VPS"
 fi
 
+# ── Thanh toán online ────────────────────────────────────────────────────────
+d="$(get DOMAIN)"
+for k in PUBLIC_API_URL PUBLIC_WEB_URL; do
+  v="$(get "$k")"
+  if [[ -z "$v" ]]; then warn "$k chưa đặt — VNPay/MoMo không gọi IPN về được, trang kết quả sai địa chỉ"
+  elif [[ "$v" != https://* ]]; then err "$k phải là https:// (cổng thanh toán từ chối IPN http)"
+  elif [[ -n "$d" && "$v" != *"$d"* ]]; then warn "$k ($v) không chứa DOMAIN ($d)"
+  else ok "$k = $v"
+  fi
+done
+[[ "$(get PAYMENT_MOCK_ENABLED)" == "true" ]] && warn "PAYMENT_MOCK_ENABLED=true — production vẫn tự tắt cổng giả lập, nên đặt false cho rõ"
+vt="$(get VNPAY_TMN_CODE)"; vs="$(get VNPAY_HASH_SECRET)"
+if [[ -n "$vt" || -n "$vs" ]]; then
+  [[ -z "$vt" || -z "$vs" ]] && err "VNPay cần đủ VNPAY_TMN_CODE và VNPAY_HASH_SECRET"
+  [[ "$(get VNPAY_PAY_URL)" == *sandbox* ]] && warn "VNPAY_PAY_URL đang trỏ sandbox — đổi sang https://pay.vnpayment.vn/vpcpay.html khi nhận tiền thật"
+  [[ -n "$vt" && -n "$vs" ]] && ok "VNPay đã cấu hình"
+fi
+mp="$(get MOMO_PARTNER_CODE)"; ma="$(get MOMO_ACCESS_KEY)"; ms="$(get MOMO_SECRET_KEY)"
+if [[ -n "$mp$ma$ms" ]]; then
+  [[ -z "$mp" || -z "$ma" || -z "$ms" ]] && err "MoMo cần đủ MOMO_PARTNER_CODE, MOMO_ACCESS_KEY, MOMO_SECRET_KEY"
+  [[ "$(get MOMO_ENDPOINT)" == *test-payment* ]] && warn "MOMO_ENDPOINT đang trỏ môi trường test"
+  [[ -n "$mp" && -n "$ma" && -n "$ms" ]] && ok "MoMo đã cấu hình"
+fi
+
 # ── Chứng chỉ Origin CA ──────────────────────────────────────────────────────
 crt="$CERT_DIR/origin.pem"; key="$CERT_DIR/origin.key"
 if [[ ! -s "$crt" || ! -s "$key" ]]; then

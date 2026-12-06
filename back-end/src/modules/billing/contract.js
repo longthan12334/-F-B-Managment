@@ -22,4 +22,16 @@ module.exports = {
 
   /** Danh sách hoá đơn theo bộ lọc (dùng cho báo cáo). */
   listInvoices: service.listInvoices,
+
+  /**
+   * Xem trước số tiền phải thu (không ghi gì). payment-gateway dùng để biết
+   * cần thu bao nhiêu trước khi tạo giao dịch VNPay/MoMo.
+   */
+  previewCheckout: service.previewCheckout,
+
+  /**
+   * Lập hoá đơn và đóng đơn (một transaction). payment-gateway gọi khi cổng
+   * thanh toán báo tiền đã về.
+   */
+  checkout: service.checkout,
 };

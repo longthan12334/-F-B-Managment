@@ -10,8 +10,9 @@ class InvoiceRepository {
       `INSERT INTO invoices
          (order_id, table_code, waiter_name, cashier_id, cashier_name,
           total_amount, discount, discount_note, vat_rate, vat_amount, final_amount,
-          paid_amount, change_amount, check_in_time, check_out_time, payment_method)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),$15)
+          paid_amount, change_amount, check_in_time, check_out_time, payment_method,
+          customer_phone, loyalty_points_redeemed, loyalty_discount, payment_ref)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),$15,$16,$17,$18,$19)
        RETURNING *`,
       [
         invoice.order_id, invoice.table_code, invoice.waiter_name,
@@ -20,6 +21,8 @@ class InvoiceRepository {
         invoice.vat_rate, invoice.vat_amount, invoice.final_amount,
         invoice.paid_amount, invoice.change_amount,
         invoice.check_in_time, invoice.payment_method,
+        invoice.customer_phone || null, invoice.loyalty_points_redeemed || 0,
+        invoice.loyalty_discount || 0, invoice.payment_ref || null,
       ]
     );
   }
