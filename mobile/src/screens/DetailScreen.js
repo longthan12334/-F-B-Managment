@@ -20,7 +20,9 @@ const ITEM_STATUS = {
   cancelled:       { label: 'Đã huỷ',       bg: '#f1f5f9', fg: '#475569' },
 };
 const BILLABLE = ['confirmed', 'cooking', 'served'];
-const LOCKED = ['rejected', 'cancelled']; // server không cho sửa các món này
+// Server chỉ cho sửa/xoá món CHƯA vào bếp (T12-H4). Món đang nấu/đã ra muốn bỏ
+// thì thu ngân dùng "Huỷ món" kèm lý do trên web.
+const EDITABLE = ['pending_confirm', 'confirmed'];
 
 export default function DetailScreen({ route, navigation }) {
   const table = route.params?.table;
@@ -140,7 +142,7 @@ export default function DetailScreen({ route, navigation }) {
                       {!billable ? '  (không tính tiền)' : ''}
                     </Text>
                   </View>
-                  {!LOCKED.includes(it.status) && (
+                  {EDITABLE.includes(it.status) && (
                   <View style={s.itemActions}>
                     <TouchableOpacity style={s.qtyBtn} onPress={() => dec(it)}>
                       <Ionicons name="remove" size={16} color={colors.onSurface}/>

@@ -34,6 +34,25 @@ const BILLABLE_ITEM_STATUSES = Object.freeze([ITEM_STATUS.CONFIRMED, ITEM_STATUS
 const KITCHEN_ITEM_STATUSES = Object.freeze([ITEM_STATUS.CONFIRMED, ITEM_STATUS.COOKING]);
 
 /**
+ * Món CHƯA vào bếp: còn sửa số lượng hoặc xoá hẳn được (sửa nhầm khi gọi món).
+ * Món đã nấu / đã ra thì không xoá, không giảm số lượng: nếu không, có thể bớt
+ * tiền của món khách đã ăn mà không để lại dấu vết (T12-H4).
+ */
+const EDITABLE_ITEM_STATUSES = Object.freeze([ITEM_STATUS.PENDING_CONFIRM, ITEM_STATUS.CONFIRMED]);
+
+/** Món đang được tính tiền có thể HUỶ (đổi trạng thái, giữ lại dòng và lý do). */
+const CANCELLABLE_ITEM_STATUSES = BILLABLE_ITEM_STATUSES;
+
+const ITEM_STATUS_LABELS = Object.freeze({
+  pending_confirm: 'đang chờ duyệt', confirmed: 'chưa nấu', cooking: 'đang nấu',
+  served: 'đã ra món', rejected: 'đã bị từ chối', cancelled: 'đã huỷ',
+});
+
+/** Lý do tối thiểu cho thao tác bỏ tiền khỏi đơn (huỷ món, huỷ đơn có món). */
+const MIN_REASON_LENGTH = 3;
+const hasReason = (reason) => String(reason || '').trim().length >= MIN_REASON_LENGTH;
+
+/**
  * Máy trạng thái của dòng món phía bếp. Đặt ở domain để luật "món chưa duyệt
  * thì bếp không được nấu" không nằm rải rác trong tầng HTTP.
  */
@@ -45,13 +64,34 @@ const KITCHEN_TRANSITIONS = Object.freeze({
 function assertKitchenTransition(item, to) {
   const allowed = KITCHEN_TRANSITIONS[item?.status] || [];
   if (!allowed.includes(to)) {
-    const labels = {
-      pending_confirm: 'đang chờ duyệt', rejected: 'đã bị từ chối', served: 'đã ra món',
-      cancelled: 'đã huỷ', confirmed: 'chưa nấu', cooking: 'đang nấu',
-    };
     throw AppError.conflict(
-      `Món "${item?.item_name}" ${labels[item?.status] || item?.status}, không thể chuyển sang "${to}".`
+      `Món "${item?.item_name}" ${ITEM_STATUS_LABELS[item?.status] || item?.status}, không thể chuyển sang "${to}".`
     );
+  }
+}
+
+/** Sửa số lượng / xoá hẳn một dòng món — chỉ khi món chưa vào bếp (T12-H4). */
+function assertItemEditable(item, action = 'sửa') {
+  if (!item) throw AppError.notFound('Món trong đơn không tồn tại');
+  if (EDITABLE_ITEM_STATUSES.includes(item.status)) return;
+  const inKitchen = [ITEM_STATUS.COOKING, ITEM_STATUS.SERVED].includes(item.status);
+  throw AppError.conflict(
+    `Món "${item.item_name}" ${ITEM_STATUS_LABELS[item.status] || item.status}, không thể ${action}.` +
+    (inKitchen ? ' Nếu cần bỏ món này, thu ngân dùng "Huỷ món" và ghi lý do.' : '')
+  );
+}
+
+/** Huỷ một dòng món đang tính tiền: phải có lý do; món chờ duyệt thì dùng "từ chối". */
+function assertItemCancellable(item, reason) {
+  if (!item) throw AppError.notFound('Món trong đơn không tồn tại');
+  if (!CANCELLABLE_ITEM_STATUSES.includes(item.status)) {
+    const hint = item.status === ITEM_STATUS.PENDING_CONFIRM ? ' Món chờ duyệt thì dùng "Từ chối".' : '';
+    throw AppError.conflict(
+      `Món "${item.item_name}" ${ITEM_STATUS_LABELS[item.status] || item.status}, không thể huỷ.${hint}`
+    );
+  }
+  if (!hasReason(reason)) {
+    throw AppError.validation('Cần ghi lý do huỷ món', [`reason: tối thiểu ${MIN_REASON_LENGTH} ký tự`]);
   }
 }
 
@@ -86,6 +126,32 @@ function assertTransition(from, to) {
   }
 }
 
+/**
+ * Nhân viên tự đổi trạng thái đơn qua API (PUT /orders/:id/status) — T12-C2.
+ *  • COMPLETED nghĩa là "đã thanh toán": chỉ billing đặt, cùng transaction với
+ *    hoá đơn (closeOrderWithin). Cho đặt tay = đóng đơn mà không thu tiền.
+ *  • CANCELLED đi qua use-case huỷ đơn: cần quyền order.cancel và lý do.
+ */
+function assertManualStatusChange(from, to) {
+  if (to === ORDER_STATUS.COMPLETED) {
+    throw AppError.conflict('Đơn chỉ hoàn tất khi thanh toán (lập hoá đơn). Hãy dùng màn thanh toán.');
+  }
+  if (to === ORDER_STATUS.CANCELLED) {
+    throw AppError.conflict('Huỷ đơn dùng chức năng "Huỷ đơn" (DELETE /api/orders/:id), cần quyền huỷ đơn.');
+  }
+  assertTransition(from, to);
+}
+
+/** Huỷ đơn đã có món được tính tiền thì phải ghi lý do (để còn đối soát). */
+function assertCancelReason(items = [], reason) {
+  const billable = items.filter((i) => BILLABLE_ITEM_STATUSES.includes(i.status));
+  if (billable.length && !hasReason(reason)) {
+    throw AppError.validation('Cần ghi lý do huỷ đơn', [
+      `reason: tối thiểu ${MIN_REASON_LENGTH} ký tự khi đơn đã có ${billable.length} món được tính tiền`,
+    ]);
+  }
+}
+
 /** Kiểm tra giỏ món gửi lên trước khi hỏi giá từ catalog. */
 function assertValidBasket(lines, { maxLines = 50, maxQty = 99 } = {}) {
   const errs = [];
@@ -102,6 +168,9 @@ function assertValidBasket(lines, { maxLines = 50, maxQty = 99 } = {}) {
     }
     if (!l?.menu_item_id && !l?.item_name) {
       errs.push(`items[${i}]: cần menu_item_id (hoặc item_name cho món ngoài thực đơn)`);
+    } else if (!l?.menu_item_id && !(toAmount(l?.price) > 0)) {
+      // Món nhập tay không có giá thực đơn để tra lại: ít nhất không cho 0 đ (T12-H4)
+      errs.push(`items[${i}].price: món ngoài thực đơn phải có giá lớn hơn 0`);
     }
   });
   if (errs.length) throw AppError.validation('Dữ liệu không hợp lệ', errs);
@@ -185,6 +254,8 @@ module.exports = {
   ORDER_STATUS, ITEM_STATUS, ITEM_SOURCE,
   OPEN_STATUSES, BILLABLE_ITEM_STATUSES, STATUS_TRANSITIONS,
   KITCHEN_ITEM_STATUSES, KITCHEN_TRANSITIONS, assertKitchenTransition,
+  EDITABLE_ITEM_STATUSES, CANCELLABLE_ITEM_STATUSES, MIN_REASON_LENGTH,
+  assertItemEditable, assertItemCancellable, assertManualStatusChange, assertCancelReason,
   isOpen, assertOpen, assertTransition, assertValidBasket, assertReadyForCheckout,
   computeTotal, computePendingTotal, hasPendingItems,
   tableStateFor, toView, toSummary,

@@ -37,7 +37,11 @@ const PERMISSIONS = Object.freeze({
   // ordering
   'order.read':            [ROLES.ADMIN, ROLES.CASHIER, ROLES.WAITER],
   'order.create':          [ROLES.ADMIN, ROLES.WAITER],
+  // order.modify: thêm món, sửa/xoá món CHƯA vào bếp, báo đã phục vụ, chuyển
+  // sang "serving". Không gồm đóng/huỷ đơn — những việc chạm tới tiền (T12-C2).
   'order.modify':          [ROLES.ADMIN, ROLES.CASHIER, ROLES.WAITER],
+  'order.cancel':          [ROLES.ADMIN, ROLES.CASHIER],        // huỷ cả đơn (không lập hoá đơn)
+  'order.item.cancel':     [ROLES.ADMIN, ROLES.CASHIER],        // huỷ món đã nấu/đã ra, bắt buộc lý do (T12-H4)
   'order.move':            [ROLES.ADMIN, ROLES.CASHIER],
   'order.confirm_guest':   [ROLES.ADMIN, ROLES.CASHIER, ROLES.WAITER],
   // billing

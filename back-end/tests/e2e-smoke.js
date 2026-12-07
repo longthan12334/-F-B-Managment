@@ -11,6 +11,8 @@
 //    F. Thanh toán   : chặn khi còn món chờ duyệt, cho phép khi đã duyệt hết
 //    G. Sau thanh toán: bàn về trống, phiên khách đóng, báo cáo cập nhật
 //    H. Ranh giới    : vai trò không đủ quyền bị từ chối
+//    L. Đúng cửa     : đóng/huỷ đơn, VAT & tên người thực hiện do server quyết,
+//                      món đã ra chỉ huỷ được bởi thu ngân kèm lý do (T12-C2/H3/H4)
 //
 //  Chạy:  node tests/e2e-smoke.js   (cần backend đang chạy ở BASE)
 // =============================================================================
@@ -459,6 +461,127 @@ async function main() {
 
   await api('POST', `/api/orders/clear-table/${freeTable.id}`,
     { token: cashier.token, body: { reason: 'e2e dọn bàn' } });
+
+  // ─── L. Tiền chỉ đi qua đúng cửa (T12-C2, T12-H3, T12-H4) ────────────────
+  // Trước đây: phục vụ tự "hoàn tất"/huỷ đơn mà không có hoá đơn (C2); client
+  // tự đặt VAT 0%, tên thu ngân/phục vụ (H3); món đã ra vẫn xoá được, món ngoài
+  // thực đơn giá 0 (H4).
+  section('L. Đóng/huỷ đơn, VAT, tên người thực hiện, huỷ món đã ra');
+  await sleep(400);
+
+  const lOrder = await api('POST', '/api/orders', {
+    token: waiter.token,
+    body: { table_id: freeTable.id, waiter_name: 'Người Khác',
+            items: [{ menu_item_id: dish1.id, quantity: 2 }, { menu_item_id: dish2.id, quantity: 1 }] },
+  });
+  const lo = lOrder.body?.data;
+  check('Mở đơn để kiểm tra', lOrder.status === 201, JSON.stringify(lOrder.body).slice(0, 150));
+  check('H3: tên phục vụ lấy từ tài khoản đăng nhập, bỏ qua waiter_name trong body',
+    Boolean(waiter.user?.full_name) && lo?.waiter_name === waiter.user.full_name,
+    `kỳ vọng "${waiter.user?.full_name}", nhận "${lo?.waiter_name}"`);
+
+  const freeItem = await api('POST', `/api/orders/${lo?.id}/items`,
+    { token: waiter.token, body: { items: [{ item_name: 'Món tặng', quantity: 1, price: 0 }] } });
+  check('H4: món ngoài thực đơn giá 0 bị từ chối → 422', freeItem.status === 422, `nhận ${freeItem.status}`);
+
+  check('Phục vụ chuyển đơn sang "serving" → 200',
+    (await api('PUT', `/api/orders/${lo?.id}/status`, { token: waiter.token, body: { status: 'serving' } })).status === 200);
+  const wComplete = await api('PUT', `/api/orders/${lo?.id}/status`, { token: waiter.token, body: { status: 'completed' } });
+  check('C2: phục vụ tự "hoàn tất" đơn (không hoá đơn) bị chặn → 409', wComplete.status === 409,
+    `nhận ${wComplete.status}: ${wComplete.body?.message}`);
+  const aComplete = await api('PUT', `/api/orders/${lo?.id}/status`, { token: admin.token, body: { status: 'completed' } });
+  check('C2: kể cả admin cũng không đóng đơn bằng tay → 409', aComplete.status === 409, `nhận ${aComplete.status}`);
+  const wStatusCancel = await api('PUT', `/api/orders/${lo?.id}/status`, { token: waiter.token, body: { status: 'cancelled' } });
+  check('C2: huỷ đơn qua đổi trạng thái bị chặn → 409', wStatusCancel.status === 409, `nhận ${wStatusCancel.status}`);
+  const wDelete = await api('DELETE', `/api/orders/${lo?.id}`, { token: waiter.token, body: { reason: 'Khách về' } });
+  check('C2: phục vụ không huỷ được đơn → 403', wDelete.status === 403, `nhận ${wDelete.status}`);
+  const cDeleteNoReason = await api('DELETE', `/api/orders/${lo?.id}`, { token: cashier.token });
+  check('C2: thu ngân huỷ đơn có món tính tiền mà không ghi lý do → 422', cDeleteNoReason.status === 422,
+    `nhận ${cDeleteNoReason.status}: ${cDeleteNoReason.body?.message}`);
+  const stillOpen = (await api('GET', `/api/orders/${lo?.id}`, { token: cashier.token })).body?.data;
+  check('Đơn vẫn mở sau các lần bị chặn', stillOpen?.status === 'serving', `trạng thái ${stillOpen?.status}`);
+
+  const servedLine = lo?.items?.find((i) => i.menu_item_id === dish1.id);
+  const keptLine = lo?.items?.find((i) => i.menu_item_id === dish2.id);
+  const served = await api('POST', `/api/orders/${lo?.id}/items/${servedLine?.id}/served`, { token: waiter.token });
+  check('Món 1 đã ra (served)', served.status === 200, `nhận ${served.status}`);
+
+  const delServed = await api('DELETE', `/api/orders/${lo?.id}/items/${servedLine?.id}`, { token: waiter.token });
+  check('H4: xoá món đã ra bị chặn → 409', delServed.status === 409, `nhận ${delServed.status}`);
+  const decServed = await api('PUT', `/api/orders/${lo?.id}/items/${servedLine?.id}`,
+    { token: waiter.token, body: { quantity: 1 } });
+  check('H4: giảm số lượng món đã ra bị chặn → 409', decServed.status === 409, `nhận ${decServed.status}`);
+  const wCancelItem = await api('POST', `/api/orders/${lo?.id}/items/${servedLine?.id}/cancel`,
+    { token: waiter.token, body: { reason: 'Khách đổi ý' } });
+  check('H4: phục vụ không huỷ được món đã ra → 403', wCancelItem.status === 403, `nhận ${wCancelItem.status}`);
+  const cCancelNoReason = await api('POST', `/api/orders/${lo?.id}/items/${servedLine?.id}/cancel`,
+    { token: cashier.token, body: {} });
+  check('H4: thu ngân huỷ món mà không ghi lý do → 422', cCancelNoReason.status === 422, `nhận ${cCancelNoReason.status}`);
+  const cCancel = await api('POST', `/api/orders/${lo?.id}/items/${servedLine?.id}/cancel`,
+    { token: cashier.token, body: { reason: 'Món lỗi, khách trả lại' } });
+  const afterCancel = cCancel.body?.data;
+  const cancelledLine = afterCancel?.items?.find((i) => i.id === servedLine?.id);
+  check('H4: thu ngân huỷ món đã ra kèm lý do → 200', cCancel.status === 200, JSON.stringify(cCancel.body).slice(0, 150));
+  check('Món huỷ vẫn nằm trong đơn, trạng thái "cancelled", giữ lý do',
+    cancelledLine?.status === 'cancelled' && cancelledLine?.reject_reason === 'Món lỗi, khách trả lại',
+    JSON.stringify(cancelledLine).slice(0, 200));
+  check('Tổng tiền đơn trừ đúng món đã huỷ', afterCancel?.total_amount === dish2.price,
+    `kỳ vọng ${dish2.price}, nhận ${afterCancel?.total_amount}`);
+  check('Huỷ lại món đã huỷ → 409', (await api('POST', `/api/orders/${lo?.id}/items/${servedLine?.id}/cancel`,
+    { token: cashier.token, body: { reason: 'Lần hai' } })).status === 409);
+
+  const incKept = await api('PUT', `/api/orders/${lo?.id}/items/${keptLine?.id}`,
+    { token: waiter.token, body: { quantity: 2 } });
+  check('Món chưa vào bếp vẫn sửa được số lượng → 200', incKept.status === 200, `nhận ${incKept.status}`);
+
+  const auditLogs = (await api('GET', '/api/logs?limit=50', { token: admin.token })).body?.data || [];
+  const cancelLog = auditLogs.find((l) => l.action === 'UPDATE_ORDER' && l.details?.change === 'item_cancelled');
+  check('Nhật ký ghi món bị huỷ, số tiền và lý do',
+    cancelLog?.details?.item === dish1.name && cancelLog?.details?.amount === dish1.price * 2
+      && cancelLog?.details?.reason === 'Món lỗi, khách trả lại',
+    JSON.stringify(cancelLog?.details || null).slice(0, 200));
+
+  const lPreview = (await api('POST', '/api/invoices/preview', { token: cashier.token, body: { order_id: lo?.id } })).body?.data;
+  const lCheckout = await api('POST', '/api/invoices', {
+    token: cashier.token,
+    body: { order_id: lo?.id, payment_method: 'cash', paid_amount: 10_000_000,
+            vat_rate: 0, cashier_name: 'Nguoi Khac', payment_ref: 'GIA-MAO' },
+  });
+  const lInv = lCheckout.body?.data;
+  check('Thanh toán đơn sau khi huỷ món', lCheckout.status === 201, JSON.stringify(lCheckout.body).slice(0, 150));
+  check('H3: bỏ qua vat_rate=0 trong body, VAT theo cấu hình server',
+    Number(lInv?.vat_rate) === Number(lPreview?.vat_rate) && Number(lPreview?.vat_rate) > 0
+      && lInv?.vat_amount === lPreview?.vat_amount,
+    `xem trước ${lPreview?.vat_rate}% / hoá đơn ${lInv?.vat_rate}%`);
+  check('H3: bỏ qua cashier_name trong body, ghi tên tài khoản đăng nhập',
+    lInv?.cashier_name === cashier.user?.full_name, `nhận "${lInv?.cashier_name}"`);
+  check('H3: không nhận payment_ref từ body', !lInv?.payment_ref, `nhận "${lInv?.payment_ref}"`);
+  check('Hoá đơn không có món đã huỷ, tiền hàng đúng',
+    lInv?.items?.length === 1 && lInv?.total_amount === dish2.price * 2,
+    `${lInv?.items?.length} dòng, ${lInv?.total_amount}`);
+
+  // Route cũ POST /api/orders/:id/checkout cũng không nhận VAT/tên từ body
+  await sleep(400);
+  const legacyOrder = (await api('POST', '/api/orders', {
+    token: waiter.token, body: { table_id: freeTable.id, items: [{ menu_item_id: dish3.id, quantity: 1 }] },
+  })).body?.data;
+  const legacy = await api('POST', `/api/orders/${legacyOrder?.id}/checkout`, {
+    token: cashier.token, body: { payment_method: 'cash', vat_rate: 0, cashier_name: 'Nguoi Khac' },
+  });
+  check('H3: route cũ cũng bỏ qua vat_rate và cashier_name',
+    legacy.status === 201 && Number(legacy.body?.data?.vat_rate) === Number(lPreview?.vat_rate)
+      && legacy.body?.data?.cashier_name === cashier.user?.full_name,
+    `nhận ${legacy.status}: VAT ${legacy.body?.data?.vat_rate}%, "${legacy.body?.data?.cashier_name}"`);
+
+  // Thu ngân huỷ đơn kèm lý do vẫn được
+  await sleep(400);
+  const toCancel = (await api('POST', '/api/orders', {
+    token: waiter.token, body: { table_id: freeTable.id, items: [{ menu_item_id: dish1.id, quantity: 1 }] },
+  })).body?.data;
+  const cDelete = await api('DELETE', `/api/orders/${toCancel?.id}`,
+    { token: cashier.token, body: { reason: 'Khách bỏ về' } });
+  check('Thu ngân huỷ đơn kèm lý do → 200', cDelete.status === 200 && cDelete.body?.data?.status === 'cancelled',
+    `nhận ${cDelete.status}: ${cDelete.body?.message}`);
 
   finish();
 }

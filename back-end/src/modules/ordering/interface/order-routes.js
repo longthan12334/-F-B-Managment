@@ -45,12 +45,13 @@ router.get('/:id', identity.requirePermission('order.read'), idParam,
 );
 
 // ─── Tạo & sửa đơn ──────────────────────────────────────────────────────────
+// waiter_name không còn nhận từ body: server ghi tên theo tài khoản đăng nhập
+// (T12-H3). App cũ vẫn gửi trường này thì bị bỏ qua, không lỗi.
 router.post('/',
   identity.requirePermission('order.create'),
   validateBody({
     table_id:    { type: 'uuid' },
     table_code:  { type: 'string', maxLength: 16 },
-    waiter_name: { type: 'string', maxLength: 128 },
     items:       { required: true, type: 'array' },
     notes:       { type: 'string', maxLength: 500 },
   }),
@@ -59,6 +60,10 @@ router.post('/',
   )
 );
 
+/**
+ * Đổi trạng thái đơn bằng tay — chỉ còn pending → serving. "completed" bị từ
+ * chối (409): đơn chỉ đóng khi lập hoá đơn; "cancelled" dùng DELETE /:id (T12-C2).
+ */
 router.put('/:id/status',
   identity.requirePermission('order.modify'), idParam,
   validateBody({ status: { required: true, enum: Object.values(ORDER_STATUS) } }),
@@ -68,9 +73,13 @@ router.put('/:id/status',
   )
 );
 
-router.delete('/:id', identity.requirePermission('order.modify'), idParam, asyncHandler(async (req, res) =>
-  ok(res, await service.cancelOrder(req.params.id, req.body?.reason, req.user), { message: 'Đã huỷ đơn' })
-));
+/** Huỷ đơn (không lập hoá đơn) — chỉ admin/thu ngân; đơn đã có món tính tiền phải có lý do. */
+router.delete('/:id', identity.requirePermission('order.cancel'), idParam,
+  validateBody({ reason: { type: 'string', maxLength: 255 } }),
+  asyncHandler(async (req, res) =>
+    ok(res, await service.cancelOrder(req.params.id, req.body?.reason, req.user), { message: 'Đã huỷ đơn' })
+  )
+);
 
 router.post('/:id/move',
   identity.requirePermission('order.move'), idParam,
@@ -114,11 +123,23 @@ router.put('/:id/items/:itemId',
   )
 );
 
+/** Xoá hẳn một dòng món — chỉ khi món CHƯA vào bếp (pending_confirm/confirmed), T12-H4. */
 router.delete('/:id/items/:itemId',
   identity.requirePermission('order.modify'),
   validateParams({ id: { required: true, type: 'uuid' }, itemId: { required: true, type: 'uuid' } }),
   asyncHandler(async (req, res) =>
     ok(res, await service.removeItem(req.params.id, req.params.itemId, req.user), { message: 'Đã xoá món' })
+  )
+);
+
+/** Huỷ món đang tính tiền (kể cả đã nấu/đã ra) — admin/thu ngân, bắt buộc lý do, T12-H4. */
+router.post('/:id/items/:itemId/cancel',
+  identity.requirePermission('order.item.cancel'),
+  validateParams({ id: { required: true, type: 'uuid' }, itemId: { required: true, type: 'uuid' } }),
+  validateBody({ reason: { required: true, type: 'string', minLength: 3, maxLength: 255 } }),
+  asyncHandler(async (req, res) =>
+    ok(res, await service.cancelItem(req.params.id, req.params.itemId, req.body.reason, req.user),
+      { message: 'Đã huỷ món' })
   )
 );
 

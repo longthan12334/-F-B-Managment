@@ -133,7 +133,8 @@ async function createOrder(input, actor) {
       table_id: table.id,
       table_code: table.code,
       waiter_id: actor?.id || null,
-      waiter_name: String(input.waiter_name || actor?.full_name || 'Nhân viên').trim(),
+      // Tên người phục vụ lấy từ tài khoản đăng nhập, không từ request (T12-H3)
+      waiter_name: String(actor?.full_name || actor?.username || 'Nhân viên').trim(),
       source: ITEM_SOURCE.STAFF,
       notes: input.notes,
     }, client);
@@ -179,10 +180,9 @@ async function updateItem(orderId, itemId, patch, actor) {
     domain.assertOpen(existing, 'sửa món');
 
     const item = await repo.getItem(orderId, itemId, client);
-    if (!item) throw AppError.notFound('Món trong đơn không tồn tại');
-    if (item.status === ITEM_STATUS.REJECTED) {
-      throw AppError.conflict('Món đã bị từ chối, không thể sửa.');
-    }
+    // Chỉ món chưa vào bếp mới sửa được (T12-H4): giảm số lượng món đã ra = bớt
+    // tiền món khách đã ăn; tăng thì bếp không thấy phần thêm vì món đã "xong".
+    domain.assertItemEditable(item, 'sửa');
 
     const quantity = patch.quantity !== undefined ? Number(patch.quantity) : item.quantity;
     if (!Number.isInteger(quantity) || quantity < 1) {
@@ -212,7 +212,9 @@ async function removeItem(orderId, itemId, actor) {
     domain.assertOpen(existing, 'xoá món');
 
     const item = await repo.getItem(orderId, itemId, client);
-    if (!item) throw AppError.notFound('Món trong đơn không tồn tại');
+    // Xoá hẳn dòng món chỉ khi món chưa vào bếp (T12-H4). Món đã nấu/đã ra
+    // phải đi qua cancelItem: giữ dòng, ghi lý do và người huỷ.
+    domain.assertItemEditable(item, 'xoá');
 
     const deleted = await repo.deleteItem(itemId, client);
     const updated = await repo.recalculateTotal(orderId, client);
@@ -227,11 +229,45 @@ async function removeItem(orderId, itemId, actor) {
   return domain.toView(order, items);
 }
 
+/**
+ * Huỷ một món đang được tính tiền (kể cả đã nấu / đã ra): khách trả món, món
+ * lỗi, nhập nhầm sau khi bếp đã làm… Khác "xoá": dòng món ở lại với trạng thái
+ * cancelled, lý do (cột reject_reason) và người huỷ (reviewed_by) — T12-H4.
+ */
+async function cancelItem(orderId, itemId, reason, actor) {
+  const note = String(reason || '').trim();
+  const { order, items, cancelled } = await db.transaction(async (client) => {
+    const existing = await repo.findByIdForUpdate(orderId, client);
+    domain.assertOpen(existing, 'huỷ món');
+
+    const item = await repo.getItem(orderId, itemId, client);
+    domain.assertItemCancellable(item, note);
+
+    const updatedItem = await repo.setItemStatus(itemId, ITEM_STATUS.CANCELLED,
+      { reviewer_id: actor?.id || null, reject_reason: note.slice(0, 255) }, client);
+    const updated = await repo.recalculateTotal(orderId, client);
+    return { order: updated, items: await repo.getItems(orderId, client), cancelled: { before: item, after: updatedItem } };
+  });
+
+  bus.publish(EVENTS.ORDER_UPDATED, eventPayload(order, items, {
+    change: 'item_cancelled', item_id: itemId, item_name: cancelled.after?.item_name,
+    previous_status: cancelled.before.status, amount: toAmount(cancelled.before.total_price), reason: note,
+    actor_id: actor?.id, actor_name: actor?.full_name,
+  }), { actor: actor?.full_name });
+
+  return domain.toView(order, items);
+}
+
+/**
+ * Nhân viên đổi trạng thái đơn (hiện chỉ pending → serving). Không đóng đơn
+ * (completed chỉ do billing đặt khi lập hoá đơn) và không huỷ đơn (cancelOrder)
+ * — T12-C2.
+ */
 async function updateStatus(orderId, status, actor) {
   const { order, items } = await db.transaction(async (client) => {
     const existing = await repo.findByIdForUpdate(orderId, client);
     if (!existing) throw AppError.notFound('Đơn hàng không tồn tại');
-    domain.assertTransition(existing.status, status);
+    domain.assertManualStatusChange(existing.status, status);
     const updated = await repo.updateStatus(orderId, status, client);
     return { order: updated, items: await repo.getItems(orderId, client) };
   });
@@ -247,12 +283,14 @@ async function updateStatus(orderId, status, actor) {
   return domain.toView(order, items);
 }
 
+/** Huỷ đơn, không lập hoá đơn. Quyền order.cancel kiểm ở route; đơn có món tính tiền phải có lý do. */
 async function cancelOrder(orderId, reason, actor) {
   const { order, items } = await db.transaction(async (client) => {
     const existing = await repo.findByIdForUpdate(orderId, client);
     if (!existing) throw AppError.notFound('Đơn hàng không tồn tại');
     domain.assertTransition(existing.status, ORDER_STATUS.CANCELLED);
-    const cancelled = await repo.cancel(orderId, reason, client);
+    domain.assertCancelReason(await repo.getItems(orderId, client), reason);
+    const cancelled = await repo.cancel(orderId, reason ? String(reason).trim().slice(0, 255) : null, client);
     return { order: cancelled, items: await repo.getItems(orderId, client) };
   });
 
@@ -321,7 +359,7 @@ module.exports = {
   // đọc
   listOrders, getOrder, getOpenOrderForTable, listPendingItems, loadOrderView,
   // ghi
-  createOrder, addItems, updateItem, removeItem, updateStatus, cancelOrder, clearTable, moveOrder,
+  createOrder, addItems, updateItem, removeItem, cancelItem, updateStatus, cancelOrder, clearTable, moveOrder,
   // dùng lại bởi guest-ordering-service
   priceLines, resolveTable, eventPayload,
 };

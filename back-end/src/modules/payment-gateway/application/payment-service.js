@@ -176,7 +176,7 @@ async function complete(txn, r, payload) {
       payment_method: domain.INVOICE_METHOD[txn.provider],
       paid_amount: Math.round(Number(txn.amount)),
       payment_ref: `${txn.provider.toUpperCase()}:${txn.txn_ref}${r.provider_txn_id ? `/${r.provider_txn_id}` : ''}`,
-      cashier_name: txn.created_by_name || 'Thanh toán online',
+      // Tên thu ngân trên hoá đơn lấy từ "người thực hiện" bên dưới (billing không nhận cashier_name nữa, T12-H3)
     }, { id: txn.created_by, full_name: txn.created_by_name || 'Thanh toán online' });
 
     const t = await repo.markResult(txn.id, {

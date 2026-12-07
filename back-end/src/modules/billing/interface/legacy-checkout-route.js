@@ -13,7 +13,8 @@ const express = require('express');
 const service = require('../application/checkout-service');
 const identity = require('../../identity/contract');
 const { created, asyncHandler } = require('../../../shared/http');
-const { validateParams } = require('../../../shared/validation');
+const { validateBody, validateParams } = require('../../../shared/validation');
+const { CHECKOUT_FIELD_SCHEMA, pickCheckoutInput } = require('./checkout-input');
 const log = require('../../../shared/logger').child('billing:legacy');
 
 const router = express.Router();
@@ -22,13 +23,15 @@ router.post('/:id/checkout',
   identity.requireAuth,
   identity.requirePermission('invoice.checkout'),
   validateParams({ id: { required: true, type: 'uuid' } }),
+  validateBody(CHECKOUT_FIELD_SCHEMA),
   asyncHandler(async (req, res) => {
     log.warn('Endpoint cũ POST /api/orders/:id/checkout được gọi — hãy chuyển sang POST /api/invoices', {
       userAgent: req.headers['user-agent'], requestId: req.id,
     });
     res.setHeader('Deprecation', 'true');
     res.setHeader('Link', '</api/invoices>; rel="successor-version"');
-    const invoice = await service.checkout(req.params.id, req.body || {}, req.user);
+    // Chỉ chuyển các trường thu ngân được quyết — giống POST /api/invoices (T12-H3)
+    const invoice = await service.checkout(req.params.id, pickCheckoutInput(req.body), req.user);
     return created(res, invoice, 'Thanh toán thành công');
   })
 );
