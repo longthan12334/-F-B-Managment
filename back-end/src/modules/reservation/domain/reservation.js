@@ -23,6 +23,29 @@ const STATUS = Object.freeze({
 /** Trạng thái còn "giữ bàn". */
 const ACTIVE_STATUSES = Object.freeze([STATUS.PENDING, STATUS.CONFIRMED, STATUS.SEATED]);
 
+/** Một SĐT được có tối đa bấy nhiêu lượt đặt online chưa diễn ra (chờ + đã xác nhận). */
+const MAX_UPCOMING_PER_PHONE = 3;
+
+/**
+ * Chống đặt ảo cho form đặt bàn CÔNG KHAI (T12-H11).
+ *
+ * Lượt khách tự đặt online chỉ là YÊU CẦU (pending): không giữ bàn, bàn được
+ * xếp khi nhân viên xác nhận. Nhờ vậy người lạ không chiếm được bàn thật. Hai
+ * chặn bổ sung để không bị dội hàng trăm yêu cầu:
+ *  • mỗi SĐT tối đa MAX_UPCOMING_PER_PHONE lượt chưa diễn ra;
+ *  • số yêu cầu chờ xác nhận trùng một khung giờ không vượt số bàn đang hoạt động
+ *    (nhiều hơn số bàn thì nhà hàng cũng không thể xác nhận hết).
+ * Hàm thuần: service đếm SAU khi giữ khoá rồi truyền số vào đây.
+ */
+function assertCanRequestOnline({ upcomingByPhone, pendingInWindow, activeTables }) {
+  if (upcomingByPhone >= MAX_UPCOMING_PER_PHONE) {
+    throw AppError.conflict(`Số điện thoại này đang có ${MAX_UPCOMING_PER_PHONE} lượt đặt chưa diễn ra. Vui lòng liên hệ nhà hàng.`);
+  }
+  if (pendingInWindow >= Math.max(activeTables, 1)) {
+    throw AppError.conflict('Khung giờ này đang có nhiều yêu cầu chờ nhà hàng xác nhận. Vui lòng chọn giờ khác hoặc gọi điện cho nhà hàng.');
+  }
+}
+
 const TRANSITIONS = Object.freeze({
   [STATUS.PENDING]:   [STATUS.CONFIRMED, STATUS.CANCELLED],
   [STATUS.CONFIRMED]: [STATUS.SEATED, STATUS.CANCELLED, STATUS.NO_SHOW],
@@ -166,7 +189,7 @@ function toPublicView(r) {
 }
 
 module.exports = {
-  STATUS, ACTIVE_STATUSES, TRANSITIONS, STATUS_LABELS, SLOT_MINUTES,
-  assertTransition, newCode, vnClock, vnDateTime, todayVn,
+  STATUS, ACTIVE_STATUSES, TRANSITIONS, STATUS_LABELS, SLOT_MINUTES, MAX_UPCOMING_PER_PHONE,
+  assertTransition, assertCanRequestOnline, newCode, vnClock, vnDateTime, todayVn,
   assertValidRequest, overlaps, pickTable, availability, toView, toPublicView,
 };

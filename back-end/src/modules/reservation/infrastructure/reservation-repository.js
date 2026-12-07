@@ -40,6 +40,26 @@ class ReservationRepository {
     );
   }
 
+  /** Số lượt chưa diễn ra (chờ / đã xác nhận) của một SĐT — gọi trong transaction đã giữ khoá. */
+  async countUpcomingByPhone(phone, client = null) {
+    const row = await db.runner(client).queryOne(
+      `SELECT COUNT(*)::int AS n FROM reservations
+       WHERE phone = $1 AND status IN ('pending','confirmed') AND reserved_at > NOW()`,
+      [phone]
+    );
+    return row?.n || 0;
+  }
+
+  /** Số yêu cầu đang chờ xác nhận giao với khoảng [from, to). */
+  async countPendingBetween(from, to, client = null) {
+    const row = await db.runner(client).queryOne(
+      `SELECT COUNT(*)::int AS n FROM reservations
+       WHERE status = 'pending' AND reserved_at < $2 AND ends_at > $1`,
+      [from, to]
+    );
+    return row?.n || 0;
+  }
+
   async list({ from, to, status, phone, q } = {}) {
     const conds = []; const params = [];
     if (from) { params.push(from); conds.push(`reserved_at >= $${params.length}`); }

@@ -199,9 +199,10 @@ function QrModal({ table, onClose }) {
   // Dùng qr_slug (chuỗi ngẫu nhiên) thay vì mã bàn.
   // Nếu URL là /order/T1-02 thì khách ở bàn T1-01 chỉ cần sửa một ký tự là gọi
   // món sang bàn khác. qr_slug không đoán được nên không có lỗ hổng đó.
-  // Bàn cũ chưa có qr_slug thì lùi về mã bàn để mã QR đã in vẫn dùng được.
-  const qrKey = table ? (table.qr_slug || table.code) : '';
-  const url = table ? `${window.location.origin}/order/${encodeURIComponent(qrKey)}` : '';
+  // Server không còn nhận mã bàn trong URL (T12-H6) nên KHÔNG lùi về table.code:
+  // mã QR in theo mã bàn sẽ không mở được. Mọi bàn đều có qr_slug.
+  const qrKey = table?.qr_slug || '';
+  const url = qrKey ? `${window.location.origin}/order/${encodeURIComponent(qrKey)}` : '';
   // Mở trang quản trị bằng localhost thì điện thoại của khách không mở được link
   const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 
@@ -250,7 +251,7 @@ function QrModal({ table, onClose }) {
             {svg
               ? <img src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)}
                   alt={`Mã QR bàn ${table.code}`} className="w-full h-full" />
-              : <span className="text-sm text-muted">Đang tạo mã…</span>}
+              : <span className="text-sm text-muted">{qrKey ? 'Đang tạo mã…' : 'Bàn chưa có mã QR — hãy tải lại danh sách bàn.'}</span>}
           </div>
           <p className="text-sm text-on-surface mt-3">
             Khách quét mã để xem thực đơn và tự gọi món cho bàn này.

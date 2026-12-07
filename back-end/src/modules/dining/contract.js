@@ -23,7 +23,7 @@ module.exports = {
   /** Bàn theo mã hiển thị (T1-01). */
   getTableByCode: (code) => repo.findByCode(code),
 
-  /** Bàn theo tham số trên URL mã QR (ưu tiên qr_slug, dự phòng mã bàn). */
+  /** Bàn theo tham số trên URL mã QR — chỉ nhận qr_slug, không nhận mã bàn (T12-H6). */
   findByQrKey: (key) => repo.findByQrKey(key),
 
   /** Trạng thái hiện tại của một bàn trong hình chiếu. */

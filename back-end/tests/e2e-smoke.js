@@ -13,6 +13,8 @@
 //    H. Ranh giới    : vai trò không đủ quyền bị từ chối
 //    L. Đúng cửa     : đóng/huỷ đơn, VAT & tên người thực hiện do server quyết,
 //                      món đã ra chỉ huỷ được bởi thu ngân kèm lý do (T12-C2/H3/H4)
+//    M. Phiên        : làm mới token song song / dùng lại token cũ (T12-H5)
+//    (mục C còn kiểm: mã bàn không thay được mã QR — T12-H6; khách đóng phiên — T12-M3)
 //
 //  Chạy:  node tests/e2e-smoke.js   (cần backend đang chạy ở BASE)
 // =============================================================================
@@ -67,6 +69,12 @@ async function main() {
   check('cashier đăng nhập được', Boolean(cashier?.token));
   check('waiter đăng nhập được', Boolean(waiter?.token));
 
+  // T12-H5: xoay vòng một refresh token ngay từ đầu, cuối bài mới dùng lại token
+  // cũ (phải quá 10 giây sau khi xoay vòng mới tính là "dùng lại token").
+  const replayBase = await login('admin');
+  const replayRotated = await api('POST', '/api/auth/refresh', { body: { refresh_token: replayBase?.refresh_token } });
+  const replayRotatedAt = Date.now();
+
   const badLogin = await api('POST', '/api/auth/login', { body: { username: 'admin', password: 'sai' } });
   check('Sai mật khẩu → 401', badLogin.status === 401);
   check('Không tiết lộ tài khoản có tồn tại hay không',
@@ -100,6 +108,19 @@ async function main() {
 
   const guessed = await api('GET', '/api/public/table/khong-ton-tai-abc');
   check('Mã QR sai → 404', guessed.status === 404);
+
+  // T12-H6: mã bàn (T1-01…) đếm được nên không được dùng thay mã QR ngẫu nhiên
+  const byCode = await api('GET', `/api/public/table/${encodeURIComponent(table.code)}`);
+  check('H6: tra bàn bằng mã bàn thay cho mã QR → 404', byCode.status === 404, `nhận ${byCode.status}`);
+  const sessionByCode = await api('POST', `/api/public/session/${encodeURIComponent(table.code)}`, { body: {} });
+  check('H6: mở phiên gọi món bằng mã bàn → 404', sessionByCode.status === 404, `nhận ${sessionByCode.status}`);
+
+  // T12-M3: route /session/close từng bị /session/:qrKey "nuốt" → luôn 404
+  const tmpSession = (await api('POST', `/api/public/session/${table.qr_slug}`, { body: { display_name: 'Thử đóng' } })).body?.data;
+  const closed = await api('POST', '/api/public/session/close', { guestToken: tmpSession?.token });
+  check('M3: khách bấm "Xong" → đóng được phiên (200)', closed.status === 200, `nhận ${closed.status}: ${closed.body?.message}`);
+  const afterClose = await api('GET', '/api/public/orders', { guestToken: tmpSession?.token });
+  check('M3: phiên đã đóng không gọi tiếp được', afterClose.status >= 400 && afterClose.status < 500, `nhận ${afterClose.status}`);
 
   const sessionRes = await api('POST', `/api/public/session/${table.qr_slug}`,
     { body: { display_name: 'Anh Minh' } });
@@ -582,6 +603,40 @@ async function main() {
     { token: cashier.token, body: { reason: 'Khách bỏ về' } });
   check('Thu ngân huỷ đơn kèm lý do → 200', cDelete.status === 200 && cDelete.body?.data?.status === 'cancelled',
     `nhận ${cDelete.status}: ${cDelete.body?.message}`);
+
+  // ─── M. Làm mới phiên đăng nhập (T12-H5) ─────────────────────────────────
+  // Trước đây: hai lần làm mới trong cùng một giây sinh ra cùng một token → 500;
+  // hai request song song cùng token cũ đều nhận token mới.
+  section('M. Làm mới phiên đăng nhập song song');
+  const refreshWith = (rt) => api('POST', '/api/auth/refresh', { body: { refresh_token: rt } });
+  const fresh = await login('cashier');
+  const pair = await Promise.all([refreshWith(fresh.refresh_token), refreshWith(fresh.refresh_token)]);
+  const won = pair.filter((r) => r.status === 200);
+  const lost = pair.filter((r) => r.status !== 200);
+  check('H5: hai lần làm mới song song cùng một token → đúng 1 thành công, không có 500',
+    won.length === 1 && lost.length === 1 && lost[0].status === 401, `nhận ${pair.map((r) => r.status).join(', ')}`);
+  check('H5: request đến sau nhận REFRESH_ROTATED (không đăng xuất mọi thiết bị)',
+    lost[0]?.body?.error?.code === 'REFRESH_ROTATED', JSON.stringify(lost[0]?.body).slice(0, 150));
+  const chained = await refreshWith(won[0]?.body?.data?.refresh_token);
+  check('H5: token mới của request thắng vẫn làm mới tiếp được', chained.status === 200, `nhận ${chained.status}`);
+  const me = await api('GET', '/api/auth/me', { token: chained.body?.data?.token });
+  check('H5: access token mới dùng được', me.status === 200 && me.body?.data?.username === 'cashier', `nhận ${me.status}`);
+
+  const twoLogins = await Promise.all([1, 2].map(() =>
+    api('POST', '/api/auth/login', { body: { username: 'cashier', password: '123' } })));
+  check('H5: đăng nhập 2 lần cùng lúc → cả hai thành công, hai refresh token khác nhau',
+    twoLogins.every((r) => r.status === 200)
+      && twoLogins[0].body?.data?.refresh_token !== twoLogins[1].body?.data?.refresh_token,
+    `nhận ${twoLogins.map((r) => r.status).join(', ')}`);
+
+  const waitMs = 10_500 - (Date.now() - replayRotatedAt);
+  if (waitMs > 0) await sleep(waitMs);
+  const replay = await refreshWith(replayBase?.refresh_token);
+  check('H5: dùng lại refresh token đã xoay vòng từ trước → 401 REFRESH_INVALID',
+    replayRotated.status === 200 && replay.status === 401 && replay.body?.error?.code === 'REFRESH_INVALID',
+    `xoay vòng ${replayRotated.status}, dùng lại ${replay.status} ${replay.body?.error?.code}`);
+  const afterReplay = await refreshWith(replayRotated.body?.data?.refresh_token);
+  check('H5: phát hiện dùng lại → thu hồi mọi phiên của tài khoản', afterReplay.status === 401, `nhận ${afterReplay.status}`);
 
   finish();
 }

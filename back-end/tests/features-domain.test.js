@@ -165,6 +165,22 @@ test('reservation: máy trạng thái và khung giờ', () => {
   assert.ok(slots.every((s) => s.available));
 });
 
+test('reservation: chặn đặt ảo trên form công khai (T12-H11)', () => {
+  const ok = { upcomingByPhone: 0, pendingInWindow: 0, activeTables: 10 };
+  assert.doesNotThrow(() => resv.assertCanRequestOnline(ok));
+  assert.doesNotThrow(() => resv.assertCanRequestOnline({ ...ok, upcomingByPhone: resv.MAX_UPCOMING_PER_PHONE - 1 }));
+  assert.throws(() => resv.assertCanRequestOnline({ ...ok, upcomingByPhone: resv.MAX_UPCOMING_PER_PHONE }),
+    (e) => e.status === 409 && /Số điện thoại/.test(e.message));
+  // Yêu cầu chờ xác nhận trùng khung giờ không vượt số bàn đang hoạt động
+  assert.doesNotThrow(() => resv.assertCanRequestOnline({ ...ok, pendingInWindow: 9 }));
+  assert.throws(() => resv.assertCanRequestOnline({ ...ok, pendingInWindow: 10 }), (e) => e.status === 409);
+  assert.throws(() => resv.assertCanRequestOnline({ ...ok, activeTables: 0, pendingInWindow: 1 }), (e) => e.status === 409);
+  // Lượt chờ xác nhận không giữ bàn → không làm khung giờ "hết bàn"
+  const pendingNoTable = [{ id: 'p', table_id: null, reserved_at: '2026-12-08T12:00:00Z', ends_at: '2026-12-08T14:00:00Z' }];
+  assert.ok(resv.pickTable([{ id: 't', code: 'T', capacity: 4 }], pendingNoTable,
+    { partySize: 2, start: new Date('2026-12-08T12:00:00Z'), end: new Date('2026-12-08T14:00:00Z') }));
+});
+
 // ─── inventory ──────────────────────────────────────────────────────────────
 test('inventory: tiêu hao theo định mức, không sai số thập phân', () => {
   const recipes = [
