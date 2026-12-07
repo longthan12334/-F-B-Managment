@@ -5,6 +5,12 @@
 //
 //    /login                    LoginPage
 //    /order/:tableCode         PublicOrder      — public, khách quét QR tại bàn (không cần đăng nhập)
+//    /reserve                  PublicReserve    — public, khách đặt bàn trước
+//    /payment/result           PaymentResult    — public, cổng VNPay/MoMo chuyển khách về
+//
+//    /admin/inventory|loyalty|payments|reservations|kitchen  — module mới
+//    /kitchen, /kitchen/inventory                            — role kitchen (KDS)
+//    /cashier/reservations, /waiter/reservations             — đặt bàn trước
 //
 //    /admin/dashboard          AdminDashboard   ─┐
 //    /admin/users              AdminUsers        │
@@ -44,11 +50,19 @@ import WaiterMenu     from './pages/WaiterMenu';
 import Profile        from './pages/Profile';
 import PublicOrder    from './pages/PublicOrder';
 import GuestRequests  from './pages/GuestRequests';
+import KitchenBoard   from './pages/KitchenBoard';
+import StaffReservations from './pages/StaffReservations';
+import PublicReserve  from './pages/PublicReserve';
+import PaymentResult  from './pages/PaymentResult';
+import AdminInventory from './pages/AdminInventory';
+import AdminLoyalty   from './pages/AdminLoyalty';
+import AdminPayments  from './pages/AdminPayments';
 
 function defaultPath(role) {
   if (role === 'admin')   return '/admin/dashboard';
   if (role === 'cashier') return '/cashier/tables';
   if (role === 'waiter')  return '/waiter/tables';
+  if (role === 'kitchen') return '/kitchen';
   return '/login';
 }
 
@@ -85,6 +99,8 @@ export default function App() {
       {/* :qrKey là qr_slug của bàn (chuỗi ngẫu nhiên). Vẫn chấp nhận mã bàn  */}
       {/* để các mã QR đã in từ bản cũ không bị vô hiệu.                      */}
       <Route path="/order/:qrKey" element={<PublicOrder />} />
+      <Route path="/reserve" element={<PublicReserve />} />
+      <Route path="/payment/result" element={<PaymentResult />} />
 
       {/* ── Admin (sidebar layout) ─────────────────────────────────────── */}
       <Route element={<ProtectedRoute roles={['admin']}><AdminShell /></ProtectedRoute>}>
@@ -94,6 +110,11 @@ export default function App() {
         <Route path="/admin/tables"    element={<AdminTables />} />
         <Route path="/admin/invoices"  element={<AdminInvoices />} />
         <Route path="/admin/logs"      element={<AdminLogs />} />
+        <Route path="/admin/inventory" element={<AdminInventory />} />
+        <Route path="/admin/loyalty"   element={<AdminLoyalty />} />
+        <Route path="/admin/payments"  element={<AdminPayments />} />
+        <Route path="/admin/reservations" element={<StaffReservations />} />
+        <Route path="/admin/kitchen"   element={<KitchenBoard />} />
       </Route>
 
       {/* ── POS (bottom-nav layout) ────────────────────────────────────── */}
@@ -106,6 +127,10 @@ export default function App() {
         <Route path="/waiter/guest-requests"  element={<ProtectedRoute roles={['waiter','admin']}><GuestRequests /></ProtectedRoute>} />
         <Route path="/waiter/tables"       element={<ProtectedRoute roles={['waiter','admin']}><WaiterTables /></ProtectedRoute>} />
         <Route path="/waiter/menu/:code"   element={<ProtectedRoute roles={['waiter','cashier','admin']}><WaiterMenu /></ProtectedRoute>} />
+        <Route path="/cashier/reservations" element={<ProtectedRoute roles={['cashier','admin']}><StaffReservations /></ProtectedRoute>} />
+        <Route path="/waiter/reservations"  element={<ProtectedRoute roles={['waiter','admin']}><StaffReservations /></ProtectedRoute>} />
+        <Route path="/kitchen"             element={<ProtectedRoute roles={['kitchen','admin']}><KitchenBoard /></ProtectedRoute>} />
+        <Route path="/kitchen/inventory"   element={<ProtectedRoute roles={['kitchen','admin']}><AdminInventory /></ProtectedRoute>} />
         <Route path="/profile"             element={<ProtectedRoute><Profile /></ProtectedRoute>} />
       </Route>
 

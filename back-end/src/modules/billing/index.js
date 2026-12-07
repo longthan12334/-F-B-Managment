@@ -15,7 +15,7 @@ module.exports = {
   name: 'billing',
   description: 'Thanh toán và hoá đơn: giảm giá, VAT, tiền thừa, lịch sử hoá đơn bất biến.',
 
-  dependsOn: ['identity', 'ordering'],
+  dependsOn: ['identity', 'ordering', 'loyalty'],
   owns: ['invoices', 'invoice_items'],
 
   routers: [

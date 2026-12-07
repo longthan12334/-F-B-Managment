@@ -10,6 +10,7 @@ const ROLES = Object.freeze({
   ADMIN: 'admin',
   CASHIER: 'cashier',
   WAITER: 'waiter',
+  KITCHEN: 'kitchen',   // nhân viên bếp — chỉ thấy màn hình bếp (KDS) và kho
 });
 
 const ALL_ROLES = Object.freeze(Object.values(ROLES));
@@ -46,6 +47,22 @@ const PERMISSIONS = Object.freeze({
   'stats.read':            [ROLES.ADMIN, ROLES.CASHIER],
   'log.read':              [ROLES.ADMIN],
   'guest_session.read':    [ROLES.ADMIN, ROLES.CASHIER, ROLES.WAITER],
+  // kitchen — màn hình bếp
+  'kitchen.read':          [ROLES.ADMIN, ROLES.KITCHEN, ROLES.WAITER],
+  'kitchen.operate':       [ROLES.ADMIN, ROLES.KITCHEN],
+  // payment-gateway — thanh toán online VNPay / MoMo
+  'payment.read':          [ROLES.ADMIN, ROLES.CASHIER],
+  'payment.create':        [ROLES.ADMIN, ROLES.CASHIER],
+  // reservation — đặt bàn trước
+  'reservation.read':      [ROLES.ADMIN, ROLES.CASHIER, ROLES.WAITER],
+  'reservation.write':     [ROLES.ADMIN, ROLES.CASHIER, ROLES.WAITER],
+  // inventory — kho nguyên liệu
+  'inventory.read':        [ROLES.ADMIN, ROLES.KITCHEN],
+  'inventory.write':       [ROLES.ADMIN],
+  'inventory.stock_in':    [ROLES.ADMIN, ROLES.KITCHEN],
+  // loyalty — khách hàng thân thiết
+  'loyalty.read':          [ROLES.ADMIN, ROLES.CASHIER],
+  'loyalty.write':         [ROLES.ADMIN, ROLES.CASHIER],
 });
 
 const isValidRole = (role) => ALL_ROLES.includes(role);

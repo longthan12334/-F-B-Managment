@@ -151,13 +151,13 @@ theo thời gian thực.
 - Nhật ký hoạt động phục vụ kiểm toán
 - Đồng bộ thời gian thực giữa mọi màn hình
 
-**Ngoài phạm vi (phiên bản 3.0):**
+**Ngoài phạm vi (phiên bản 3.0)** — các mục đánh dấu ✅ đã được đưa vào [phiên bản 3.1](#j4-phiên-bản-31--hiện-thực-hướng-phát-triển):
 
-- Màn hình bếp (KDS) chuyên biệt — nền tảng đã sẵn sàng, xem [Mục J.3](#j3-hướng-phát-triển)
-- Quản lý kho nguyên vật liệu
-- Tích hợp cổng thanh toán trực tuyến thật (VNPay/MoMo) — mới ở mức ghi nhận phương thức
-- Giao hàng tận nơi, đặt bàn trước
-- Chương trình khách hàng thân thiết
+- ✅ Màn hình bếp (KDS) chuyên biệt
+- ✅ Quản lý kho nguyên vật liệu
+- ✅ Tích hợp cổng thanh toán trực tuyến thật (VNPay/MoMo)
+- ✅ Đặt bàn trước · ❌ Giao hàng tận nơi (vẫn ngoài phạm vi)
+- ✅ Chương trình khách hàng thân thiết
 
 ---
 
@@ -3714,10 +3714,10 @@ Cần nêu rõ để tránh hiểu nhầm:
 | Đã kiểm chứng thật | Chưa kiểm chứng |
 |---|---|
 | ✅ Backend chạy với PostgreSQL 16 thật, 13 migration áp dụng thành công | ❌ Chưa chạy `docker compose up` hoàn chỉnh (môi trường làm báo cáo chặn truy cập Docker Hub) |
-| ✅ 75 kiểm thử API đầu-cuối trên hệ thống chạy thật | ❌ Chưa kiểm thử tải với nhiều người dùng đồng thời |
-| ✅ 10 kiểm thử WebSocket với client thật | ❌ Chưa chạy trên VPS thật với tên miền thật |
+| ✅ 75 kiểm thử API đầu-cuối trên hệ thống chạy thật | ✅ *(3.1)* Đã kiểm thử tải: 50 người dùng đồng thời, 300 WebSocket — xem J.4 |
+| ✅ 10 kiểm thử WebSocket với client thật | ❌ Chưa chạy trên VPS thật với tên miền thật *(3.1 đã có `deploy/verify-vps.sh` để kiểm tra ngay sau lần triển khai đầu tiên)* |
 | ✅ Giao diện kiểm thử bằng trình duyệt thật, 2 thiết bị | ❌ Chưa kiểm thử trên điện thoại thật (dùng giả lập) |
-| ✅ `docker compose config` và lớp phủ production đều hợp lệ | ❌ Chưa đo hiệu năng dưới tải cao |
+| ✅ `docker compose config` và lớp phủ production đều hợp lệ | ✅ *(3.1)* Đã đo trên máy phát triển; ❌ chưa đo trên cấu hình VPS thật |
 | ✅ Lưu trữ kiểm thử với endpoint tương thích S3 thật | ❌ Chưa kiểm thử với Cloudflare R2 thật |
 
 **Phần cần người triển khai kiểm chứng trên VPS:** danh mục kiểm tra đầy đủ
@@ -3810,10 +3810,11 @@ mã QR bằng 4G".
 |---|---|---|
 | **Event bus nội tiến trình, không bền vững** | Server tắt đột ngột giữa lúc xử lý sự kiện → sự kiện đó mất | Đã có cơ chế bù: hình chiếu tự dựng lại lúc khởi động. Nếu cần chắc chắn hơn: triển khai **Transactional Outbox** |
 | **Rate limiter lưu trong bộ nhớ tiến trình** | Chạy nhiều instance (PM2 cluster, Kubernetes) thì giới hạn tính riêng từng instance | Thay bằng `rate-limit-redis` khi mở rộng |
-| **Chưa có màn hình bếp (KDS)** | Bếp vẫn nhận phiếu giấy | Nền tảng đã sẵn — xem [J.3](#j3-hướng-phát-triển) |
-| **Chưa tích hợp cổng thanh toán thật** | MoMo/VNPay mới ở mức **ghi nhận phương thức**, không gọi API | Thêm module `payment-gateway` |
+| ~~Chưa có màn hình bếp (KDS)~~ | — | ✅ Đã khắc phục ở [phiên bản 3.1](#j4-phiên-bản-31--hiện-thực-hướng-phát-triển): module `kitchen` |
+| ~~Chưa tích hợp cổng thanh toán thật~~ | — | ✅ Đã khắc phục ở [phiên bản 3.1](#j4-phiên-bản-31--hiện-thực-hướng-phát-triển): module `payment-gateway` (VNPay, MoMo, IPN có chữ ký) |
 | **Một instance backend** | Không chịu lỗi nếu container chết (Docker tự khởi động lại, nhưng có gián đoạn vài giây) | Chạy 2 instance sau Caddy; cần chuyển rate limiter sang Redis trước |
-| **Chưa kiểm thử tải** | Chưa biết giới hạn thực tế | Dùng `k6` hoặc `autocannon` mô phỏng giờ cao điểm |
+| ~~Chưa kiểm thử tải~~ | — | ✅ Đã khắc phục ở [phiên bản 3.1](#j4-phiên-bản-31--hiện-thực-hướng-phát-triển): `npm run test:load`, và nhờ đó tìm ra lỗi trùng mã hoá đơn khi thanh toán đồng thời |
+| **Cổng thanh toán chưa chạy với tài khoản merchant thật** | Đã kiểm thử bằng chữ ký đúng thuật toán và cổng giả lập; IPN thật cần địa chỉ công khai | Đăng ký sandbox VNPay/MoMo, triển khai lên VPS, chạy `deploy/verify-vps.sh` |
 | **Sao lưu nằm cùng VPS** | Ổ hỏng mất cả hai | Đã ghi rõ cảnh báo + hướng dẫn trong `DEPLOYMENT.md` mục 7 |
 | **Chưa có giám sát chủ động** | Phải tự vào xem log | Thêm Prometheus + Grafana, hoặc đơn giản là Uptime Kuma |
 
@@ -3836,6 +3837,9 @@ theo bối cảnh thực tế của bài toán:
 ## J.3. Hướng phát triển
 
 ### J.3.1. Ngắn hạn — Module `kitchen` (Màn hình bếp)
+
+> ✅ **Đã hiện thực ở [phiên bản 3.1](#j4-phiên-bản-31--hiện-thực-hướng-phát-triển).** Đúng như bảng dưới dự kiến, module cũ duy nhất phải
+> sửa là `ordering` (thêm trạng thái `cooking`); mọi phần còn lại nằm trong module mới.
 
 Giảng viên có nhắc tới actor **Bếp**. Hệ thống hiện tại **đã có sẵn toàn bộ
 nền tảng kỹ thuật** để thêm module này:
@@ -3868,12 +3872,12 @@ của kiến trúc Modular Monolith.
 
 | Hạng mục | Mô tả | Module liên quan |
 |---|---|---|
-| **Tích hợp thanh toán thật** | Gọi API VNPay/MoMo, nhận webhook xác nhận | Module mới `payment-gateway` |
+| ✅ **Tích hợp thanh toán thật** *(3.1)* | Gọi API VNPay/MoMo, nhận webhook xác nhận | Module mới `payment-gateway` |
 | **Transactional Outbox** | Ghi sự kiện vào bảng trong cùng transaction, worker đọc và phát → không bao giờ mất sự kiện | `platform/events` |
 | **Rate limiter dùng Redis** | Cho phép chạy nhiều instance | `platform/http` |
-| **Quản lý kho nguyên liệu** | Trừ kho khi món được duyệt, cảnh báo sắp hết | Module mới `inventory` |
-| **Đặt bàn trước** | Khách đặt bàn qua web, nhận mã xác nhận | Mở rộng `dining` |
-| **Khách hàng thân thiết** | Tích điểm theo số điện thoại đã lưu trong `guest_sessions` | Module mới `loyalty` |
+| ✅ **Quản lý kho nguyên liệu** *(3.1)* | Trừ kho khi **hoá đơn phát hành** (món thật sự bán), cảnh báo sắp hết | Module mới `inventory` |
+| ✅ **Đặt bàn trước** *(3.1)* | Khách đặt bàn qua web, nhận mã xác nhận | Module mới `reservation` (dùng `dining` qua contract) |
+| ✅ **Khách hàng thân thiết** *(3.1)* | Tích / đổi điểm theo số điện thoại khi thanh toán | Module mới `loyalty` |
 | **Báo cáo nâng cao** | So sánh kỳ, dự báo, phân tích giỏ hàng | Mở rộng `analytics` |
 
 ### J.3.3. Dài hạn — khi mở rộng thành chuỗi
@@ -3914,7 +3918,37 @@ monolith, ngày mai tách được như microservices.**
 
 ---
 
-## J.4. Kết luận
+## J.4. Phiên bản 3.1 — hiện thực hướng phát triển
+
+Phiên bản 3.1 hiện thực 5 hạng mục của mục J.3 dưới dạng **5 module mới**
+(tổng cộng 13), giữ nguyên các quy tắc ranh giới (`npm run check:boundaries`
+không phát hiện vi phạm):
+
+| Module | Nội dung | Bảng |
+|---|---|---|
+| `kitchen` | Màn hình bếp: phiếu theo bàn, chờ → đang nấu → ra món, báo trễ, tổng hợp theo món | — |
+| `payment-gateway` | VNPay (HMAC-SHA512) và MoMo (HMAC-SHA256): tạo QR, IPN có chữ ký, idempotent, chống lệch tiền, tự lập hoá đơn | `payment_transactions` |
+| `reservation` | Đặt bàn online + qua điện thoại, tự xếp bàn nhỏ nhất đủ chỗ, `EXCLUDE USING gist` chống chồng giờ | `reservations` |
+| `inventory` | Nguyên liệu, định mức, tự trừ kho khi hoá đơn phát hành, giá vốn bình quân, cảnh báo | 3 bảng |
+| `loyalty` | Tích điểm theo hạng, đổi điểm trong cùng transaction với hoá đơn | 2 bảng |
+
+Ngoài ra: vai trò mới `kitchen`; trạng thái món `cooking`; 10 migration mới
+(014–023); 7 trang giao diện mới; kiểm thử tải và script kiểm tra VPS.
+
+**Kiểm thử tải** (máy phát triển, 50 người dùng đồng thời): các API đọc chính đạt
+540–620 req/s với p95 102–113 ms, 0% lỗi; 150 vòng *mở đơn → bếp → thanh toán*
+song song không lỗi; 300 kết nối WebSocket, sự kiện tới mọi client trong p95 39 ms.
+Kiểm thử tải **đã bắt được một lỗi thật**: mã hoá đơn chỉ có 4 ký tự ngẫu nhiên mỗi
+giây nên thanh toán đồng thời thỉnh thoảng trùng mã và bị báo nhầm "đã được thanh
+toán bởi người khác" — đã sửa bằng migration 021–023.
+
+**Chưa kiểm chứng:** cổng thanh toán với tài khoản merchant thật và chạy trên VPS +
+tên miền thật (môi trường phát triển không có quyền truy cập). Đã chuẩn bị
+`deploy/verify-vps.sh` để kiểm tra ngay sau lần triển khai đầu tiên.
+
+Chi tiết: [docs/TINH_NANG_MO_RONG.md](docs/TINH_NANG_MO_RONG.md).
+
+## J.5. Kết luận
 
 Dự án đã hoàn thành đầy đủ yêu cầu của chuẩn đầu ra **CLO1**:
 
@@ -4124,6 +4158,12 @@ curl -s localhost:3000/api/architecture | jq '.data.modules[] | {name, owns}'
 | `guest.session.started/closed` | guest-access | auditing |
 | `guest.request.submitted` | guest-access | **dining**, **ordering** *(realtime)*, auditing |
 | `guest.request.reviewed` | guest-access | **dining**, auditing |
+| `ordering.order_item.cooking` *(3.1)* | ordering | kitchen *(realtime)*, auditing |
+| `payment.transaction.created/succeeded/failed` *(3.1)* | payment-gateway | payment-gateway *(realtime)*, auditing |
+| `reservation.created/updated` *(3.1)* | reservation | reservation *(realtime)*, auditing |
+| `inventory.stock.changed/low` *(3.1)* | inventory | inventory *(realtime bếp/admin)*, auditing |
+| `loyalty.points.earned/redeemed` *(3.1)* | loyalty | auditing |
+| `billing.invoice.issued` → *(3.1)* | billing | thêm **loyalty** (cộng điểm), **inventory** (trừ kho) |
 
 *(In đậm = module phản ứng bằng cách thay đổi dữ liệu của mình)*
 

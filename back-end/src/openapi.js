@@ -47,7 +47,7 @@ const SCHEMAS = {
       id: { type: 'string', format: 'uuid' },
       username: { type: 'string' },
       full_name: { type: 'string' },
-      role: { type: 'string', enum: ['admin', 'cashier', 'waiter'] },
+      role: { type: 'string', enum: ['admin', 'cashier', 'waiter', 'kitchen'] },
       email: { type: 'string', nullable: true },
       phone: { type: 'string', nullable: true },
       is_active: { type: 'boolean' },
@@ -504,6 +504,144 @@ function buildPaths() {
     '/api/logs': {
       get: { tags: ['auditing'], summary: 'Nhật ký hoạt động (admin)', security: bearer,
         responses: { 200: okResponse('Danh sách nhật ký') } },
+    },
+
+    // ─── kitchen (3.1) ──────────────────────────────────────────────────────
+    '/api/kitchen/board': {
+      get: { tags: ['kitchen'], summary: 'Màn hình bếp: phiếu chờ nấu / đang nấu / vừa ra món + tổng hợp theo món', security: bearer,
+        parameters: [{ name: 'recent_minutes', in: 'query', schema: { type: 'integer', default: 10 } }],
+        responses: { 200: okResponse('Bảng bếp') } },
+    },
+    '/api/kitchen/orders/{orderId}/items/{itemId}/{action}': {
+      post: { tags: ['kitchen'], summary: 'Bắt đầu nấu (start) / trả về chờ (undo) / ra món (done) một món', security: bearer,
+        parameters: [
+          { name: 'orderId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'itemId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'action', in: 'path', required: true, schema: { type: 'string', enum: ['start', 'undo', 'done'] } },
+        ],
+        responses: { 200: okResponse('Đã cập nhật'), 409: errorResponse('Chuyển trạng thái không hợp lệ') } },
+    },
+    '/api/kitchen/orders/{orderId}/bulk': {
+      post: { tags: ['kitchen'], summary: 'Nấu / ra món cả phiếu', security: bearer,
+        parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['action'],
+          properties: { action: { type: 'string', enum: ['start', 'done'] } } } } } },
+        responses: { 200: okResponse('Kết quả từng món') } },
+    },
+
+    // ─── payment-gateway (3.1) ──────────────────────────────────────────────
+    '/api/payments/gateways': {
+      get: { tags: ['payment-gateway'], summary: 'Cổng nào đang bật, thiếu biến môi trường nào', security: bearer,
+        responses: { 200: okResponse('Danh sách cổng') } },
+    },
+    '/api/payments': {
+      post: { tags: ['payment-gateway'], summary: 'Tạo giao dịch online cho một đơn → URL thanh toán + dữ liệu QR', security: bearer,
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['order_id', 'provider'],
+          properties: {
+            order_id: { type: 'string', format: 'uuid' },
+            provider: { type: 'string', enum: ['vnpay', 'momo', 'mock'] },
+            customer_phone: { type: 'string' }, redeem_points: { type: 'integer' },
+          } } } } },
+        responses: { 201: okResponse('Giao dịch chờ thanh toán'), 503: errorResponse('Cổng chưa được cấu hình') } },
+      get: { tags: ['payment-gateway'], summary: 'Danh sách giao dịch (lọc status)', security: bearer,
+        responses: { 200: okResponse('Danh sách') } },
+    },
+    '/api/payments/vnpay/ipn': {
+      get: { tags: ['payment-gateway'], summary: 'IPN của VNPay (máy chủ VNPay gọi). Trả {RspCode, Message}', security: [],
+        description: '00 thành công · 01 không thấy giao dịch · 02 đã xử lý · 04 sai số tiền · 97 sai chữ ký · 99 lỗi khác',
+        responses: { 200: { description: 'Luôn 200 theo đặc tả VNPay' } } },
+    },
+    '/api/payments/momo/ipn': {
+      post: { tags: ['payment-gateway'], summary: 'IPN của MoMo (máy chủ MoMo gọi)', security: [],
+        responses: { 204: { description: 'Đã nhận' } } },
+    },
+    '/api/payments/public/status/{ref}': {
+      get: { tags: ['payment-gateway'], summary: 'Trạng thái giao dịch cho trang kết quả của khách (không lộ dữ liệu nội bộ)', security: [],
+        parameters: [{ name: 'ref', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: okResponse('Trạng thái'), 404: errorResponse('Không có giao dịch') } },
+    },
+
+    // ─── reservation (3.1) ──────────────────────────────────────────────────
+    '/api/reservations/public/availability': {
+      get: { tags: ['reservation'], summary: 'Khung giờ còn bàn trong ngày', security: [],
+        parameters: [
+          { name: 'date', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'party_size', in: 'query', schema: { type: 'integer', default: 2 } },
+        ],
+        responses: { 200: okResponse('Danh sách khung giờ') } },
+    },
+    '/api/reservations/public': {
+      post: { tags: ['reservation'], summary: 'Khách đặt bàn online (chờ nhà hàng xác nhận)', security: [],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object',
+          required: ['customer_name', 'phone', 'party_size', 'reserved_at'],
+          properties: {
+            customer_name: { type: 'string' }, phone: { type: 'string' },
+            party_size: { type: 'integer' }, reserved_at: { type: 'string', format: 'date-time' }, note: { type: 'string' },
+          } } } } },
+        responses: { 201: okResponse('Mã đặt bàn'), 409: errorResponse('Hết bàn / trùng giờ') } },
+    },
+    '/api/reservations/public/{code}': {
+      get: { tags: ['reservation'], summary: 'Tra cứu lượt đặt bằng mã + SĐT', security: [],
+        parameters: [
+          { name: 'code', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'phone', in: 'query', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: okResponse('Lượt đặt'), 404: errorResponse('Không tìm thấy') } },
+    },
+    '/api/reservations': {
+      get: { tags: ['reservation'], summary: 'Danh sách lượt đặt theo ngày (nhân viên)', security: bearer,
+        responses: { 200: okResponse('Danh sách') } },
+      post: { tags: ['reservation'], summary: 'Ghi nhận đặt bàn qua điện thoại (xác nhận ngay)', security: bearer,
+        responses: { 201: okResponse('Đã ghi nhận') } },
+    },
+    '/api/reservations/{id}/status': {
+      post: { tags: ['reservation'], summary: 'Xác nhận / khách tới / hoàn tất / huỷ / không đến', security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { 200: okResponse('Đã cập nhật'), 409: errorResponse('Chuyển trạng thái không hợp lệ') } },
+    },
+
+    // ─── inventory (3.1) ────────────────────────────────────────────────────
+    '/api/inventory/ingredients': {
+      get: { tags: ['inventory'], summary: 'Nguyên liệu + mức tồn (ok/low/out)', security: bearer,
+        responses: { 200: okResponse('Danh sách') } },
+      post: { tags: ['inventory'], summary: 'Thêm nguyên liệu (admin)', security: bearer,
+        responses: { 201: okResponse('Đã thêm') } },
+    },
+    '/api/inventory/ingredients/{id}/{op}': {
+      post: { tags: ['inventory'], summary: 'Nhập hàng (stock-in) / báo huỷ (waste) / kiểm kê (stocktake)', security: bearer,
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'op', in: 'path', required: true, schema: { type: 'string', enum: ['stock-in', 'waste', 'stocktake'] } },
+        ],
+        responses: { 200: okResponse('Đã ghi sổ kho') } },
+    },
+    '/api/inventory/recipes/{menuItemId}': {
+      put: { tags: ['inventory'], summary: 'Đặt định mức nguyên liệu cho 1 phần món (admin)', security: bearer,
+        parameters: [{ name: 'menuItemId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { 200: okResponse('Định mức mới') } },
+    },
+    '/api/inventory/menu-availability': {
+      get: { tags: ['inventory'], summary: 'Mỗi món còn làm được bao nhiêu phần', security: bearer,
+        responses: { 200: okResponse('Danh sách') } },
+    },
+
+    // ─── loyalty (3.1) ──────────────────────────────────────────────────────
+    '/api/loyalty/lookup': {
+      get: { tags: ['loyalty'], summary: 'Tra điểm theo SĐT, số điểm tối đa được đổi cho tiền hàng', security: bearer,
+        parameters: [
+          { name: 'phone', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'subtotal', in: 'query', schema: { type: 'number' } },
+        ],
+        responses: { 200: okResponse('Thành viên (hoặc null)') } },
+    },
+    '/api/loyalty/members': {
+      get: { tags: ['loyalty'], summary: 'Danh sách thành viên', security: bearer, responses: { 200: okResponse('Danh sách') } },
+      post: { tags: ['loyalty'], summary: 'Đăng ký thành viên', security: bearer, responses: { 201: okResponse('Thành viên') } },
+    },
+    '/api/loyalty/members/{id}/adjust': {
+      post: { tags: ['loyalty'], summary: 'Điều chỉnh điểm thủ công, bắt buộc lý do (admin)', security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { 200: okResponse('Số dư mới') } },
     },
 
     // ─── vận hành ───────────────────────────────────────────────────────────

@@ -206,7 +206,54 @@ export const Api = {
   // v3: endpoint chính là POST /invoices (hoá đơn thuộc module billing).
   checkout: (orderId, p) => request('/invoices', { method: 'POST', body: { ...p, order_id: orderId } }),
   // Số tiền phải thu do server tính (chỉ món confirmed/served, thuế suất của server) — T12-H2
-  previewCheckout: (orderId) => request('/invoices/preview', { method: 'POST', body: { order_id: orderId } }),
+  // `extra`: { customer_phone, redeem_points, discount } — server tính luôn phần giảm nhờ điểm
+  previewCheckout: (orderId, extra = {}) => request('/invoices/preview', { method: 'POST', body: { ...extra, order_id: orderId } }),
+
+  // ─── Thanh toán online (VNPay / MoMo / cổng giả lập) ─────────────────
+  paymentGateways: ()       => request('/payments/gateways'),
+  createPayment:   (d)      => request('/payments', { method: 'POST', body: d }),
+  getPayment:      (id)     => request('/payments/' + id),
+  listPayments:    (q)      => request('/payments', { query: q }),
+  cancelPayment:   (id)     => request('/payments/' + id + '/cancel', { method: 'POST' }),
+  resolvePayment:  (id, note) => request('/payments/' + id + '/resolve', { method: 'POST', body: { note } }),
+  publicPaymentStatus: (ref) => request('/payments/public/status/' + encodeURIComponent(ref)),
+
+  // ─── Màn hình bếp ─────────────────────────────────────────────────────
+  kitchenBoard:  (q)            => request('/kitchen/board', { query: q }),
+  kitchenStart:  (oId, iId)     => request(`/kitchen/orders/${oId}/items/${iId}/start`, { method: 'POST' }),
+  kitchenUndo:   (oId, iId)     => request(`/kitchen/orders/${oId}/items/${iId}/undo`,  { method: 'POST' }),
+  kitchenDone:   (oId, iId)     => request(`/kitchen/orders/${oId}/items/${iId}/done`,  { method: 'POST' }),
+  kitchenBulk:   (oId, action)  => request(`/kitchen/orders/${oId}/bulk`, { method: 'POST', body: { action } }),
+
+  // ─── Khách hàng thân thiết ────────────────────────────────────────────
+  loyaltyProgram:  ()        => request('/loyalty/program'),
+  loyaltyMembers:  (q)       => request('/loyalty/members', { query: q }),
+  loyaltyLookup:   (phone, subtotal) => request('/loyalty/lookup', { query: { phone, subtotal } }),
+  loyaltyRegister: (d)       => request('/loyalty/members', { method: 'POST', body: d }),
+  loyaltyUpdate:   (id, d)   => request('/loyalty/members/' + id, { method: 'PUT', body: d }),
+  loyaltyTx:       (id)      => request('/loyalty/members/' + id + '/transactions'),
+  loyaltyAdjust:   (id, d)   => request('/loyalty/members/' + id + '/adjust', { method: 'POST', body: d }),
+
+  // ─── Đặt bàn (nhân viên) ──────────────────────────────────────────────
+  listReservations:    (q)      => request('/reservations', { query: q }),
+  upcomingReservations:(h)      => request('/reservations/upcoming', { query: { hours: h } }),
+  createReservation:   (d)      => request('/reservations', { method: 'POST', body: d }),
+  updateReservation:   (id, d)  => request('/reservations/' + id, { method: 'PUT', body: d }),
+  setReservationStatus:(id, status, reason) => request('/reservations/' + id + '/status', { method: 'POST', body: { status, reason } }),
+
+  // ─── Kho nguyên liệu ──────────────────────────────────────────────────
+  invSummary:      ()        => request('/inventory/summary'),
+  invIngredients:  (q)       => request('/inventory/ingredients', { query: q }),
+  invCreate:       (d)       => request('/inventory/ingredients', { method: 'POST', body: d }),
+  invUpdate:       (id, d)   => request('/inventory/ingredients/' + id, { method: 'PUT', body: d }),
+  invRemove:       (id)      => request('/inventory/ingredients/' + id, { method: 'DELETE' }),
+  invStockIn:      (id, d)   => request('/inventory/ingredients/' + id + '/stock-in', { method: 'POST', body: d }),
+  invWaste:        (id, d)   => request('/inventory/ingredients/' + id + '/waste', { method: 'POST', body: d }),
+  invStocktake:    (id, d)   => request('/inventory/ingredients/' + id + '/stocktake', { method: 'POST', body: d }),
+  invMovements:    (q)       => request('/inventory/movements', { query: q }),
+  invRecipes:      ()        => request('/inventory/recipes'),
+  invSetRecipe:    (menuId, lines) => request('/inventory/recipes/' + menuId, { method: 'PUT', body: { lines } }),
+  invMenuAvailability: ()    => request('/inventory/menu-availability'),
 
   // ─── Invoices ────────────────────────────────────────────────────────
   listInvoices: (q)  => request('/invoices', { query: q }),

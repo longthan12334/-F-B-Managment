@@ -83,6 +83,7 @@ function toView(invoice, items = []) {
     final_amount: toAmount(invoice.final_amount),
     paid_amount: toAmount(invoice.paid_amount),
     change_amount: toAmount(invoice.change_amount),
+    loyalty_discount: toAmount(invoice.loyalty_discount || 0),
     payment_label: PAYMENT_LABELS[invoice.payment_method] || invoice.payment_method,
     items: items.map((i) => ({ ...i, price: toAmount(i.price), total_price: toAmount(i.total_price) })),
   };

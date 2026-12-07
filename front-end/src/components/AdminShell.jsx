@@ -7,6 +7,7 @@ import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, UtensilsCrossed, Grid3x3,
   Receipt, History, LogOut, Menu as MenuIcon, X,
+  ChefHat, CalendarDays, Package, Gift, CreditCard,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useConfirm } from './Confirm';
@@ -17,7 +18,12 @@ const NAV = [
   { to: '/admin/users',     label: 'Nhân viên', icon: Users },
   { to: '/admin/menu',      label: 'Thực đơn',  icon: UtensilsCrossed },
   { to: '/admin/tables',    label: 'Bàn',       icon: Grid3x3 },
+  { to: '/admin/kitchen',   label: 'Màn hình bếp', icon: ChefHat },
+  { to: '/admin/reservations', label: 'Đặt bàn',  icon: CalendarDays },
+  { to: '/admin/inventory', label: 'Kho',       icon: Package },
+  { to: '/admin/loyalty',   label: 'Thành viên', icon: Gift },
   { to: '/admin/invoices',  label: 'Hoá đơn',   icon: Receipt },
+  { to: '/admin/payments',  label: 'Thanh toán online', icon: CreditCard },
   { to: '/admin/logs',      label: 'Nhật ký',   icon: History },
 ];
 

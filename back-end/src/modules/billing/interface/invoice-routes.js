@@ -21,11 +21,15 @@ const checkoutSchema = {
   vat_rate:       { type: 'number', min: 0, max: 100 },
   payment_method: { enum: PAYMENT_METHODS },
   paid_amount:    { type: 'number', min: 0 },
+  customer_phone: { type: 'string', maxLength: 20 },
+  redeem_points:  { type: 'integer', min: 0 },
 };
 
 const previewSchema = {
   order_id: { required: true, type: 'uuid' },
   discount: { type: 'number', min: 0 },
+  customer_phone: { type: 'string', maxLength: 20 },
+  redeem_points:  { type: 'integer', min: 0 },
 };
 
 /**

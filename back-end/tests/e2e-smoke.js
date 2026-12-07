@@ -49,7 +49,7 @@ async function main() {
     JSON.stringify(health.body?.data?.checks || {}).slice(0, 200));
 
   const arch = await api('GET', '/api/architecture');
-  check('Nạp đủ 8 module', arch.body?.data?.count === 8, `nhận ${arch.body?.data?.count}`);
+  check('Nạp đủ 13 module', arch.body?.data?.count === 13, `nhận ${arch.body?.data?.count}`);
   check('Thứ tự nạp tôn trọng phụ thuộc',
     arch.body?.data?.loadOrder?.indexOf('identity') === 0);
 

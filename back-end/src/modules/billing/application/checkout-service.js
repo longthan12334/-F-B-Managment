@@ -13,6 +13,7 @@
 const db = require('../../../platform/database/pool');
 const repo = require('../infrastructure/invoice-repository');
 const ordering = require('../../ordering/contract');
+const loyalty = require('../../loyalty/contract');
 const domain = require('../domain/invoice');
 const { AppError } = require('../../../shared/errors');
 const { config } = require('../../../shared/config');
@@ -50,11 +51,26 @@ async function previewCheckout(orderId, input = {}) {
     blockedReason = err.message;
   }
 
-  const totals = domain.computeTotals({
-    subtotal,
-    discount: input.discount,
-    vatRate: config.business.defaultVatRate,
-  });
+  // Đổi điểm thành viên (nếu thu ngân nhập SĐT / số điểm) — chỉ xem trước
+  const loyaltyPreview = input.customer_phone || input.redeem_points
+    ? await loyalty.previewRedeem({ phone: input.customer_phone, points: input.redeem_points, subtotal })
+    : null;
+  const loyaltyDiscount = loyaltyPreview?.discount || 0;
+  const manualDiscount = Number(input.discount) || 0;
+
+  let totals;
+  try {
+    totals = domain.computeTotals({
+      subtotal,
+      discount: manualDiscount + loyaltyDiscount,
+      vatRate: config.business.defaultVatRate,
+    });
+  } catch (err) {
+    // Giảm giá vượt tạm tính: vẫn trả xem trước (không giảm) để màn hình báo lỗi
+    if (!(err instanceof AppError)) throw err;
+    totals = domain.computeTotals({ subtotal, discount: 0, vatRate: config.business.defaultVatRate });
+    blockedReason = blockedReason || err.details?.[0] || err.message;
+  }
 
   return {
     order_id: order.id,
@@ -68,6 +84,8 @@ async function previewCheckout(orderId, input = {}) {
     billable_count: billable.length,
     pending_count: pending.length,
     pending_amount: pending.reduce((s, i) => s + Number(i.total_price), 0),
+    manual_discount: Math.min(manualDiscount, totals.total_amount),
+    loyalty: loyaltyPreview,
     can_checkout: blockedReason === null,
     blocked_reason: blockedReason,
   };
@@ -95,10 +113,24 @@ async function checkout(orderId, input, cashier) {
 
     const { billable, subtotal } = billableOf(items);
 
-    // 3) Tính tiền (hàm thuần tuý trong domain)
+    // 3a) Khách thân thiết: chuẩn hoá SĐT, trừ điểm NGAY TRONG transaction này.
+    //     Lập hoá đơn lỗi ở bước sau → điểm tự hoàn lại (rollback).
+    const customerPhone = input.customer_phone ? loyalty.normalizePhone(input.customer_phone) : null;
+    let redeemed = { discount: 0, points: 0 };
+    if (Number(input.redeem_points) > 0) {
+      if (!customerPhone) {
+        throw AppError.validation('Cần số điện thoại khách để đổi điểm', ['customer_phone: bắt buộc khi redeem_points > 0']);
+      }
+      redeemed = await loyalty.redeemWithin(client, {
+        phone: customerPhone, points: Number(input.redeem_points), subtotal,
+        refId: order.id, refCode: order.code, actor: cashier,
+      });
+    }
+
+    // 3b) Tính tiền (hàm thuần tuý trong domain)
     const totals = domain.computeTotals({
       subtotal,
-      discount: input.discount,
+      discount: (Number(input.discount) || 0) + redeemed.discount,
       vatRate: input.vat_rate !== undefined ? input.vat_rate : config.business.defaultVatRate,
       paidAmount: input.paid_amount,
     });
@@ -110,9 +142,14 @@ async function checkout(orderId, input, cashier) {
       waiter_name: order.waiter_name,
       cashier_id: cashier?.id || null,
       cashier_name: String(input.cashier_name || cashier?.full_name || 'Thu ngân').trim(),
-      discount_note: input.discount_note,
+      discount_note: [input.discount_note, redeemed.points ? `Đổi ${redeemed.points} điểm thành viên` : null]
+        .filter(Boolean).join(' · ') || null,
       payment_method: input.payment_method || 'cash',
+      payment_ref: input.payment_ref || null,
       check_in_time: order.check_in_time,
+      customer_phone: customerPhone,
+      loyalty_points_redeemed: redeemed.points,
+      loyalty_discount: redeemed.discount,
       ...totals,
     }, client);
 
@@ -123,7 +160,13 @@ async function checkout(orderId, input, cashier) {
 
     return { ...created, items: invoiceItems, _order: order };
   }).catch((err) => {
-    if (err.code === '23505') throw AppError.conflict('Đơn này vừa được thanh toán bởi người khác.');
+    if (err.code === '23505') {
+      // Chỉ ràng buộc "mỗi đơn một hoá đơn" mới có nghĩa là đơn đã được thanh toán
+      if (String(err.constraint || '').includes('order_id')) {
+        throw AppError.conflict('Đơn này vừa được thanh toán bởi người khác.');
+      }
+      throw AppError.conflict('Trùng mã chứng từ, vui lòng thử lại.');
+    }
     throw err;
   });
 
@@ -141,6 +184,9 @@ async function checkout(orderId, input, cashier) {
     discount: view.discount,
     vat_amount: view.vat_amount,
     payment_method: invoice.payment_method,
+    payment_ref: invoice.payment_ref,
+    customer_phone: invoice.customer_phone,
+    loyalty_points_redeemed: invoice.loyalty_points_redeemed,
     cashier_id: invoice.cashier_id,
     cashier_name: invoice.cashier_name,
     items_count: invoice.items.length,

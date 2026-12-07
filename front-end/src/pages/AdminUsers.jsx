@@ -12,6 +12,7 @@ const ROLE_META = {
   admin:   { label: 'Quản trị viên',     cls: 'bg-red-100 text-red-700' },
   cashier: { label: 'Thu ngân',          cls: 'bg-blue-100 text-blue-700' },
   waiter:  { label: 'Nhân viên phục vụ', cls: 'bg-emerald-100 text-emerald-700' },
+  kitchen: { label: 'Bếp',               cls: 'bg-orange-100 text-orange-700' },
 };
 
 const EMPTY = {
@@ -192,6 +193,7 @@ export default function AdminUsers() {
                 <option value="admin">Quản trị viên</option>
                 <option value="cashier">Thu ngân</option>
                 <option value="waiter">Nhân viên phục vụ</option>
+                <option value="kitchen">Bếp</option>
               </select>
             </label>
             <div className="grid grid-cols-2 gap-3">
