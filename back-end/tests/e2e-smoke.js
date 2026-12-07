@@ -398,6 +398,68 @@ async function main() {
   await api('POST', `/api/orders/clear-table/${freeTable.id}`,
     { token: cashier.token, body: { reason: 'e2e dọn bàn' } });
 
+  // ─── K. Sơ đồ bàn cập nhật tiền khi duyệt món khách gọi ───────────────────
+  // Trước đây dining không nghe sự kiện duyệt món QR: tiền trên sơ đồ bàn đứng
+  // yên sau khi duyệt, lệch với lúc thanh toán.
+  section('K. Sơ đồ bàn cập nhật tiền khi duyệt món khách gọi');
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const floorRow = async () => {
+    await sleep(400); // hình chiếu bàn cập nhật qua event bus
+    return (await api('GET', '/api/tables?with_status=true', { token: cashier.token }))
+      .body?.data?.find((t) => t.id === freeTable.id);
+  };
+  const openOrderOfTable = async () =>
+    (await api('GET', `/api/orders/by-table/${freeTable.id}`, { token: cashier.token })).body?.data;
+  const guestSubmit = async (dish) => {
+    const s = (await api('POST', `/api/public/session/${freeTable.qr_slug}`, { body: {} })).body?.data?.token;
+    return (await api('POST', '/api/public/orders',
+      { guestToken: s, body: { items: [{ menu_item_id: dish.id, quantity: 1 }] } })).body?.data;
+  };
+  const approveRequest = (requestId) => api('POST', `/api/orders/guest-requests/${requestId}/review`,
+    { token: cashier.token, body: { approve: true } });
+
+  await sleep(400); // chờ bàn được giải phóng sau mục J
+
+  // Khách gọi → duyệt (trước đây sơ đồ bàn vẫn hiện 0đ)
+  const k1 = await guestSubmit(dish1);
+  await approveRequest(k1?.request_id);
+  let row = await floorRow(); let ord = await openOrderOfTable();
+  check('Duyệt món khách → sơ đồ bàn hiện đúng tiền đơn',
+    row?.current_amount === ord?.total_amount && ord?.total_amount === dish1.price,
+    `sơ đồ bàn ${row?.current_amount}, đơn ${ord?.total_amount}`);
+
+  // Khách gọi → nhân viên thêm món (món khách còn chờ) → duyệt
+  // (trước đây sơ đồ bàn chỉ hiện tiền món nhân viên thêm)
+  const k2 = await guestSubmit(dish2);
+  await api('POST', `/api/orders/${ord?.id}/items`,
+    { token: waiter.token, body: { items: [{ menu_item_id: dish3.id, quantity: 1 }] } });
+  await approveRequest(k2?.request_id);
+  row = await floorRow(); ord = await openOrderOfTable();
+  check('Nhân viên thêm món rồi mới duyệt món khách → sơ đồ bàn cộng đủ',
+    row?.current_amount === ord?.total_amount && ord?.total_amount === dish1.price + dish2.price + dish3.price,
+    `sơ đồ bàn ${row?.current_amount}, đơn ${ord?.total_amount}`);
+
+  // Duyệt muộn món chờ duyệt của một đơn ĐÃ HUỶ không được ghi đè đơn mới của bàn
+  await api('POST', `/api/orders/clear-table/${freeTable.id}`,
+    { token: cashier.token, body: { reason: 'e2e dọn bàn' } });
+  await sleep(400);
+  const k3 = await guestSubmit(dish1);                       // mở đơn QR, món chờ duyệt
+  await api('POST', `/api/orders/clear-table/${freeTable.id}`,
+    { token: cashier.token, body: { reason: 'e2e huỷ đơn còn món chờ duyệt' } });
+  await sleep(400);
+  const newOrder = (await api('POST', '/api/orders', {
+    token: waiter.token, body: { table_id: freeTable.id, items: [{ menu_item_id: dish2.id, quantity: 1 }] },
+  })).body?.data;
+  await approveRequest(k3?.request_id);                      // duyệt món của đơn đã huỷ
+  row = await floorRow();
+  check('Duyệt muộn món của đơn đã huỷ không ghi đè đơn mới trên sơ đồ bàn',
+    Boolean(newOrder?.id) && row?.current_order_id === newOrder.id && row?.current_amount === dish2.price,
+    `sơ đồ bàn: đơn ${row?.current_order_id} / ${row?.current_amount}đ — đơn mới ${newOrder?.id} / ${dish2.price}đ`);
+
+  await api('POST', `/api/orders/clear-table/${freeTable.id}`,
+    { token: cashier.token, body: { reason: 'e2e dọn bàn' } });
+
   finish();
 }
 

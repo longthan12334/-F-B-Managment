@@ -27,6 +27,7 @@ module.exports = {
   publishes: [EVENTS.TABLE_CREATED, EVENTS.TABLE_UPDATED, EVENTS.TABLE_DELETED, EVENTS.TABLE_STATE_CHANGED],
   subscribes: [
     EVENTS.ORDER_CREATED, EVENTS.ORDER_ITEMS_ADDED, EVENTS.ORDER_UPDATED,
+    EVENTS.ORDER_ITEM_CONFIRMED, EVENTS.ORDER_ITEM_REJECTED,
     EVENTS.ORDER_CANCELLED, EVENTS.ORDER_COMPLETED, EVENTS.ORDER_MOVED,
     EVENTS.INVOICE_ISSUED, EVENTS.GUEST_REQUEST_SUBMITTED, EVENTS.GUEST_REQUEST_REVIEWED,
   ],
@@ -52,6 +53,19 @@ module.exports = {
     sub(EVENTS.ORDER_CREATED, occupy);
     sub(EVENTS.ORDER_ITEMS_ADDED, occupy);
     sub(EVENTS.ORDER_UPDATED, occupy);
+
+    // ── Nhân viên duyệt / từ chối món khách gọi → tổng tiền đơn đổi ────────
+    // Trước đây dining bỏ qua hai sự kiện này nên tiền trên sơ đồ bàn đứng yên
+    // sau khi duyệt món QR, lệch với lúc thanh toán.
+    // Bỏ qua khi đơn không còn mở (table_state "empty"): món chờ duyệt trên đơn
+    // đã huỷ vẫn duyệt được, và bàn lúc đó có thể đã có đơn mới — không được
+    // để sự kiện của đơn cũ ghi đè.
+    const onGuestItemsReviewed = async (p) => {
+      if (p.table_state === TABLE_STATE.EMPTY) return;
+      await occupy(p);
+    };
+    sub(EVENTS.ORDER_ITEM_CONFIRMED, onGuestItemsReviewed);
+    sub(EVENTS.ORDER_ITEM_REJECTED, onGuestItemsReviewed);
 
     // ── Đơn đóng (huỷ / thanh toán) → giải phóng bàn ───────────────────────
     const release = async (p) => service.applyTableReleased({ table_id: p.table_id, table_code: p.table_code });
