@@ -122,10 +122,14 @@ async function authenticate(token) {
   return session;
 }
 
-/** Xác minh đồng bộ cho WebSocket (chỉ chữ ký, không tra CSDL). */
-function verifyTokenForSocket(token) {
-  const parsed = domain.parseToken(token);
-  return { sid: parsed.sid };
+/**
+ * Xác minh guest token cho WebSocket — cùng hai lớp kiểm tra như REST (T12-H10):
+ * trước đây chỉ kiểm chữ ký, nên phiên đã đóng (REST trả 401) vẫn mở được
+ * socket. `expires_at` để platform/realtime tự ngắt khi phiên hết hạn.
+ */
+async function verifyTokenForSocket(token) {
+  const session = await authenticate(token);
+  return { sid: session.id, table_code: session.table_code, expires_at: session.expires_at };
 }
 
 async function updateProfile(session, { display_name, phone }) {

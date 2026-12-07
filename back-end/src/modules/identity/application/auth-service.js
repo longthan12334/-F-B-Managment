@@ -170,4 +170,21 @@ async function listMySessions(userId) {
   return tokens.listActiveSessions(userId);
 }
 
-module.exports = { login, refresh, logout, me, changeOwnPassword, listMySessions, issueTokens };
+/**
+ * Xác thực kết nối WebSocket của nhân viên (T12-H10). Ngoài chữ ký JWT còn
+ * tra CSDL: tài khoản đã khoá/xoá bị từ chối ngay dù access token chưa hết
+ * hạn; vai trò lấy theo CSDL nên đổi vai trò có hiệu lực ngay lần nối lại.
+ * `exp` giữ lại để platform/realtime tự ngắt socket đúng lúc token hết hạn.
+ */
+async function verifySocketToken(token) {
+  const decoded = tokenService.verifyAccessToken(token);
+  const user = await users.findById(decoded.id);
+  if (!user || !user.is_active) {
+    throw AppError.unauthorized('Tài khoản đã bị khoá hoặc không còn tồn tại', 'ACCOUNT_DISABLED');
+  }
+  return { ...toTokenPayload(user), exp: decoded.exp };
+}
+
+module.exports = {
+  login, refresh, logout, me, changeOwnPassword, listMySessions, issueTokens, verifySocketToken,
+};
