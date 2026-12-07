@@ -14,6 +14,10 @@
 //    L. Đúng cửa     : đóng/huỷ đơn, VAT & tên người thực hiện do server quyết,
 //                      món đã ra chỉ huỷ được bởi thu ngân kèm lý do (T12-C2/H3/H4)
 //    M. Phiên        : làm mới token song song / dùng lại token cũ (T12-H5)
+//    N. Danh sách    : phân trang ở server, không còn trần ẩn 50/500 dòng (T12-H8)
+//    O. Báo cáo      : dựng lại đủ, không rỗng giữa chừng, không cộng đôi (T12-H9)
+//    P. Dọn bàn      : món khách chờ duyệt bị huỷ theo đơn, không duyệt được nữa (T12-M1)
+//    Q. Thanh toán online: huỷ giao dịch nguyên tử, không thắng được IPN (T12-L14)
 //    (mục C còn kiểm: mã bàn không thay được mã QR — T12-H6; khách đóng phiên — T12-M3)
 //
 //  Chạy:  node tests/e2e-smoke.js   (cần backend đang chạy ở BASE)
@@ -637,6 +641,175 @@ async function main() {
     `xoay vòng ${replayRotated.status}, dùng lại ${replay.status} ${replay.body?.error?.code}`);
   const afterReplay = await refreshWith(replayRotated.body?.data?.refresh_token);
   check('H5: phát hiện dùng lại → thu hồi mọi phiên của tài khoản', afterReplay.status === 401, `nhận ${afterReplay.status}`);
+
+  // ─── N. Danh sách không bị cắt (T12-H8) ──────────────────────────────────
+  // Trước đây server lấy cứng 500 đơn / 500 hoá đơn / 1.000 nhật ký rồi cắt
+  // trong RAM còn 50; client không đọc meta nên dòng thứ 51 trở đi biến mất.
+  section('N. Danh sách phân trang ở server, không cắt ngầm');
+  const boss = await login('admin');
+  const getList = (path) => api('GET', path, { token: boss.token });
+
+  const menuAll = await getList('/api/menu');
+  check('H8: thực đơn không gửi page/limit → trả đủ mọi món',
+    menuAll.status === 200 && menuAll.body.data.length === menuAll.body.meta?.total,
+    `trả ${menuAll.body?.data?.length}/${menuAll.body?.meta?.total}`);
+  const usersAll = await getList('/api/users');
+  check('H8: danh sách nhân viên không gửi page/limit → trả đủ',
+    usersAll.body?.data?.length === usersAll.body?.meta?.total, `trả ${usersAll.body?.data?.length}/${usersAll.body?.meta?.total}`);
+
+  const p1 = (await getList('/api/orders?limit=2&page=1')).body;
+  const p2 = (await getList('/api/orders?limit=2&page=2')).body;
+  const overlap = (p1?.data || []).some((o) => (p2?.data || []).some((x) => x.id === o.id));
+  check('H8: đơn hàng trang 1 và trang 2 khác nhau, cùng tổng, đúng số trang',
+    p1?.data?.length === 2 && p2?.data?.length >= 1 && !overlap && p1.meta.total === p2.meta.total
+      && p1.meta.pages === Math.ceil(p1.meta.total / 2), JSON.stringify(p1?.meta));
+  const totalOf = async (q) => (await getList(`/api/orders?limit=1${q}`)).body?.meta?.total;
+  const allOrders = await totalOf('');
+  const byStatus = await Promise.all(['pending', 'serving', 'completed', 'cancelled'].map((st) => totalOf(`&status=${st}`)));
+  check('H8: tổng đơn theo từng trạng thái cộng lại = tổng chung (không có trần 500)',
+    byStatus.reduce((a, b) => a + b, 0) === allOrders, `tổng ${allOrders}, theo trạng thái ${byStatus.join(' + ')}`);
+
+  const invFirst = (await getList('/api/invoices?limit=200')).body;
+  const invPages = invFirst?.meta?.pages || 0;
+  const invIds = new Set((invFirst?.data || []).map((i) => i.id));
+  for (let pg = 2; pg <= Math.min(invPages, 30); pg++) {
+    ((await getList(`/api/invoices?limit=200&page=${pg}`)).body?.data || []).forEach((i) => invIds.add(i.id));
+  }
+  check('H8: đi hết các trang hoá đơn → đủ đúng meta.total, không trùng',
+    invPages <= 30 && invIds.size === invFirst?.meta?.total, `gom ${invIds.size}, meta.total ${invFirst?.meta?.total}`);
+
+  const logFirst = (await getList('/api/logs?limit=500')).body;
+  const logLast = (await getList(`/api/logs?limit=500&page=${logFirst?.meta?.pages}`)).body;
+  check('H8: trang cuối nhật ký có đúng số dòng còn lại',
+    logLast?.data?.length === logFirst.meta.total - (logFirst.meta.pages - 1) * 500,
+    `tổng ${logFirst?.meta?.total}, trang ${logFirst?.meta?.pages} có ${logLast?.data?.length}`);
+
+  // ─── O. Dựng lại báo cáo (T12-H9) ────────────────────────────────────────
+  // Trước đây rebuild TRUNCATE hai bảng báo cáo ngoài transaction rồi nạp tối
+  // đa 2000 hoá đơn: dashboard rỗng trong lúc chạy, thiếu hoá đơn cũ, hai lượt
+  // cùng lúc cộng đôi, since ở tương lai xoá sạch, since sai → 500.
+  section('O. Dựng lại báo cáo: đủ, không rỗng giữa chừng, không cộng đôi');
+  const ALL_FROM = '2000-01-01T00:00:00.000Z';
+  const allTo = () => new Date(Date.now() + 2 * 86400000).toISOString();
+  const statsAll = async () =>
+    (await getList(`/api/stats/overview?from=${ALL_FROM}&to=${allTo()}`)).body?.data?.summary || {};
+  const statsToday = async () => (await getList('/api/stats/overview')).body?.data?.summary?.invoice_count;
+  const invoiceTotal = async () => (await getList('/api/invoices?limit=1')).body?.meta?.total;
+  const rebuild = (body = {}) => api('POST', '/api/stats/rebuild', { token: boss.token, body });
+
+  const rb1 = await rebuild();
+  const invCount = await invoiceTotal();
+  const all1 = await statsAll();
+  let revenueSum = 0;
+  const revFirst = (await getList('/api/invoices?limit=200')).body;
+  (revFirst?.data || []).forEach((i) => { revenueSum += i.final_amount; });
+  for (let pg = 2; pg <= Math.min(revFirst?.meta?.pages || 0, 30); pg++) {
+    ((await getList(`/api/invoices?limit=200&page=${pg}`)).body?.data || []).forEach((i) => { revenueSum += i.final_amount; });
+  }
+  check('H9: rebuild nạp đủ mọi hoá đơn — số hoá đơn và doanh thu khớp danh sách hoá đơn',
+    rb1.status === 200 && rb1.body?.data?.invoices === invCount && all1.invoice_count === invCount
+      && Math.round(all1.total_revenue) === Math.round(revenueSum),
+    `HTTP ${rb1.status}, rebuild ${rb1.body?.data?.invoices}, báo cáo ${all1.invoice_count} hđ/${all1.total_revenue}đ,`
+      + ` danh sách ${invCount} hđ/${revenueSum}đ`);
+
+  const seen = [];
+  let rebuilding = true;
+  const rb2 = rebuild().finally(() => { rebuilding = false; });
+  while (rebuilding && seen.length < 20) { seen.push((await statsAll()).invoice_count); await sleep(25); }
+  const rb2Res = await rb2;
+  check('H9: trong lúc rebuild, báo cáo vẫn đủ số (không còn rỗng giữa chừng)',
+    rb2Res.status === 200 && seen.every((n) => n === invCount),
+    `HTTP ${rb2Res.status}; ${seen.length} lần đọc: nhỏ nhất ${Math.min(...seen)}, đúng ${invCount}`);
+
+  const both = await Promise.all([rebuild(), rebuild()]);
+  const codes = both.map((r) => r.status);
+  const afterBoth = await statsAll();
+  check('H9: hai rebuild cùng lúc → không cộng đôi (lượt trùng nhận 409)',
+    codes.includes(200) && codes.every((c) => c === 200 || c === 409) && afterBoth.invoice_count === invCount,
+    `HTTP ${codes.join('/')}; báo cáo ${afterBoth.invoice_count}, đúng ${invCount}`);
+
+  // Hoá đơn lập đúng lúc đang rebuild: phải được cộng đúng một lần
+  const tO = (await getList('/api/tables?with_status=true')).body?.data
+    ?.find((t) => t.state === 'empty' && t.is_active);
+  const oO = await api('POST', '/api/orders', {
+    token: boss.token, body: { table_id: tO?.id, items: [{ menu_item_id: dish1.id, quantity: 1 }] },
+  });
+  const [rbO, payO] = await Promise.all([
+    rebuild(),
+    api('POST', '/api/invoices', { token: boss.token, body: { order_id: oO.body?.data?.id, payment_method: 'cash' } }),
+  ]);
+  let cntO = 0;
+  for (let i = 0; i < 30; i++) {
+    cntO = (await statsAll()).invoice_count;
+    if (cntO === invCount + 1) break;
+    await sleep(150);
+  }
+  await sleep(600);
+  const cntO2 = (await statsAll()).invoice_count;
+  check('H9: hoá đơn lập trong lúc rebuild được cộng đúng một lần',
+    rbO.status === 200 && payO.status === 201 && cntO2 === invCount + 1 && (await invoiceTotal()) === invCount + 1,
+    `rebuild ${rbO.status}, thanh toán ${payO.status}; báo cáo ${cntO2}, đúng ${invCount + 1}`);
+
+  const today0 = await statsToday();
+  const r22 = await rebuild({ since: new Date(Date.now() + 60000).toISOString() });
+  const today1 = await statsToday();
+  check('H9 (R22): since ở tương lai không xoá báo cáo hôm nay',
+    r22.status === 200 && today0 > 0 && today1 === today0, `HTTP ${r22.status}; hôm nay ${today0} → ${today1}`);
+
+  const bad = await rebuild({ since: 'abc' });
+  check('H9: since sai định dạng → 422, không 500', bad.status === 422, `HTTP ${bad.status}`);
+
+  // ─── P. Dọn bàn khi khách còn món chờ duyệt (T12-M1, kịch bản R14) ───────
+  // Trước đây: lượt gọi món vẫn nằm trong hàng đợi, nhân viên duyệt được → đơn
+  // đã huỷ có món "confirmed" và mang tiền.
+  section('P. Dọn bàn khi khách còn món chờ duyệt: không còn yêu cầu "mồ côi"');
+  const tP = (await getList('/api/tables?with_status=true')).body?.data
+    ?.find((t) => t.state === 'empty' && t.is_active);
+  const sP = (await api('POST', `/api/public/session/${tP?.qr_slug}`, { body: { display_name: 'Khách M1' } })).body?.data;
+  const subP = await api('POST', '/api/public/orders', {
+    guestToken: sP?.token, body: { items: [{ menu_item_id: dish1.id, quantity: 2 }] },
+  });
+  const reqP = subP.body?.data?.request_id;
+  const clearP = await api('POST', `/api/orders/clear-table/${tP?.id}`, { token: boss.token, body: { reason: 'Khách bỏ về' } });
+  await sleep(500);
+  const queueP = (await getList('/api/guest-requests/pending')).body?.data || [];
+  check('M1: dọn bàn → lượt gọi món của khách rời hàng đợi chờ duyệt',
+    subP.status === 201 && clearP.status === 200 && reqP && !queueP.some((r) => r.request_id === reqP),
+    `gửi ${subP.status}, dọn bàn ${clearP.status}, còn trong hàng đợi: ${queueP.some((r) => r.request_id === reqP)}`);
+  const reviewP = await api('POST', `/api/orders/guest-requests/${reqP}/review`, { token: boss.token, body: { approve: true } });
+  check('M1: duyệt lượt gọi món của đơn đã huỷ → 409', reviewP.status === 409, `HTTP ${reviewP.status} ${reviewP.body?.message || ''}`);
+  const orderP = (await getList(`/api/orders/${clearP.body?.data?.cancelled_order?.id}`)).body?.data;
+  const stP = (orderP?.items || []).map((i) => i.status);
+  check('M1: món chờ duyệt bị huỷ theo đơn, đơn đã huỷ không mang tiền',
+    orderP?.status === 'cancelled' && stP.length > 0 && stP.every((s) => s === 'cancelled') && Number(orderP.total_amount) === 0,
+    `đơn ${orderP?.status}, món ${stP.join(',')}, tiền ${orderP?.total_amount}`);
+  const histP = (await getList(`/api/guest-requests/by-table/${tP?.id}`)).body?.data || [];
+  check('M1: lượt gọi món của khách ghi trạng thái "Đã huỷ"',
+    histP.find((r) => r.request_id === reqP)?.status === 'cancelled', `trạng thái ${histP.find((r) => r.request_id === reqP)?.status}`);
+
+  // ─── Q. Huỷ giao dịch thanh toán online (T12-L14) ────────────────────────
+  // Trước đây huỷ = đọc trạng thái rồi UPDATE vô điều kiện: hai lệnh huỷ cùng
+  // lúc đều 200 (đo được 14/15 vòng), IPN "đã trả tiền" xen giữa bị ghi đè.
+  section('Q. Huỷ giao dịch thanh toán online: kiểm và đổi trạng thái trong một lệnh');
+  const tQ = (await getList('/api/tables?with_status=true')).body?.data?.find((t) => t.state === 'empty' && t.is_active);
+  const oQ = (await api('POST', '/api/orders', {
+    token: boss.token, body: { table_id: tQ?.id, items: [{ menu_item_id: dish1.id, quantity: 1 }] },
+  })).body?.data;
+  const pairs = [];
+  for (let i = 0; i < 4; i++) {
+    const txQ = (await api('POST', '/api/payments', { token: boss.token, body: { order_id: oQ?.id, provider: 'mock' } })).body?.data;
+    const rs = await Promise.all([1, 2].map(() => api('POST', `/api/payments/${txQ?.id}/cancel`, { token: boss.token, body: {} })));
+    pairs.push(rs.map((r) => r.status).sort().join('/'));
+  }
+  check('L14: hai lệnh huỷ cùng lúc một giao dịch → đúng một lệnh 200, lệnh kia 409',
+    pairs.every((p) => p === '200/409'), `4 vòng: ${pairs.join(', ')}`);
+  const txLate = (await api('POST', '/api/payments', { token: boss.token, body: { order_id: oQ?.id, provider: 'mock' } })).body?.data;
+  const cancelLate = await api('POST', `/api/payments/${txLate?.id}/cancel`, { token: boss.token, body: {} });
+  await api('POST', `/api/payments/mock/${txLate?.txn_ref}/complete`, { body: { result: 'success', amount: txLate?.amount } });
+  const lateFinal = (await getList(`/api/payments/${txLate?.id}`)).body?.data;
+  check('L14: huỷ rồi khách vẫn trả tiền → vẫn lập hoá đơn (đường đúng không đổi)',
+    cancelLate.status === 200 && lateFinal?.status === 'succeeded' && Boolean(lateFinal?.invoice_code),
+    `huỷ ${cancelLate.status}, cuối ${lateFinal?.status}, hoá đơn ${lateFinal?.invoice_code || '-'}`);
 
   finish();
 }

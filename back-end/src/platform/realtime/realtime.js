@@ -11,9 +11,15 @@
 //                       thông tin đơn của chính bàn mình, không thấy doanh thu
 //                       hay đơn của bàn khác.
 //
+//    user:<id>        — mọi kết nối của một nhân viên (để thu hồi riêng người đó)
+//
 //  Khách KHÔNG có JWT nhân viên: họ xác thực bằng guest token (chữ ký HMAC do
 //  module guest-access phát hành). Hàm xác thực được tiêm vào từ ngoài để
 //  platform không phụ thuộc ngược vào module nghiệp vụ.
+//
+//  Kết nối realtime là "phiên đăng nhập thứ hai" (T12-H10): bắt tay có tra
+//  CSDL, socket tự ngắt khi token/phiên khách hết hạn, và bị ngắt ngay khi
+//  tài khoản bị khoá, đổi vai trò hay phiên khách đóng.
 // =============================================================================
 const { Server } = require('socket.io');
 const { config } = require('../../shared/config');
@@ -69,7 +75,9 @@ function init(httpServer, tokenVerifiers = {}) {
     pingTimeout: 25000,
   });
 
-  io.use((socket, next) => {
+  // Hàm xác thực có thể bất đồng bộ (tra CSDL): tài khoản bị khoá, phiên khách
+  // đã đóng thì bị từ chối ngay cả khi chữ ký token còn hợp lệ (T12-H10).
+  io.use(async (socket, next) => {
     const auth = socket.handshake.auth || {};
     const q = socket.handshake.query || {};
 
@@ -77,11 +85,12 @@ function init(httpServer, tokenVerifiers = {}) {
     const guestToken = auth.guestToken || q.guestToken;
     if (guestToken) {
       try {
-        const session = verifiers.verifyGuestToken?.(guestToken);
+        const session = await verifiers.verifyGuestToken?.(guestToken);
         if (!session) return next(new Error('UNAUTHORIZED: guest token không hợp lệ'));
         socket.data.kind = 'guest';
         socket.data.guestSessionId = session.sid;
         socket.data.tableCode = session.table_code;
+        socket.data.expiresAt = session.expires_at ? new Date(session.expires_at).getTime() : null;
         return next();
       } catch (err) {
         return next(new Error(`UNAUTHORIZED: ${err.message}`));
@@ -92,10 +101,11 @@ function init(httpServer, tokenVerifiers = {}) {
     const token = auth.token || q.token;
     if (!token) return next(new Error('UNAUTHORIZED: thiếu token'));
     try {
-      const user = verifiers.verifyStaffToken?.(token);
+      const user = await verifiers.verifyStaffToken?.(token);
       if (!user || !user.role) return next(new Error('UNAUTHORIZED: token không hợp lệ'));
       socket.data.kind = 'staff';
       socket.data.user = user;
+      socket.data.expiresAt = user.exp ? user.exp * 1000 : null;
       return next();
     } catch (err) {
       return next(new Error(`UNAUTHORIZED: ${err.message}`));
@@ -110,8 +120,10 @@ function init(httpServer, tokenVerifiers = {}) {
       const u = socket.data.user;
       socket.join('staff');
       socket.join(`role:${u.role}`);
+      socket.join(`user:${u.id}`);   // để thu hồi riêng một người (disconnectUser)
       socket.emit('hello', { kind: 'staff', user: { id: u.id, role: u.role }, at: new Date().toISOString() });
     }
+    expireAt(socket, socket.data.expiresAt);
 
     socket.on('ping:rt', () => socket.emit('pong:rt', { at: Date.now() }));
 
@@ -126,6 +138,39 @@ function init(httpServer, tokenVerifiers = {}) {
 }
 
 const stamp = (payload) => ({ ...(payload || {}), at: new Date().toISOString() });
+
+/**
+ * Socket không được sống lâu hơn thứ đã cho phép nó kết nối (T12-H10): access
+ * token của nhân viên (`exp`), hạn của phiên khách. Tới hạn → báo `auth:expired`
+ * rồi ngắt; client lấy token mới (refresh) và tự nối lại.
+ */
+function expireAt(socket, epochMs) {
+  if (!epochMs) return;
+  const delay = Math.min(Math.max(0, epochMs - Date.now()), 2 ** 31 - 1);
+  const timer = setTimeout(() => {
+    socket.emit('auth:expired', stamp({ reason: 'TOKEN_EXPIRED' }));
+    socket.disconnect(true);
+  }, delay);
+  socket.on('disconnect', () => clearTimeout(timer));
+}
+
+/**
+ * Ngắt mọi kết nối của một nhân viên — gọi khi khoá/xoá tài khoản hay đổi vai
+ * trò. Gửi `auth:revoked` trước để client biết lý do. Tài khoản bị khoá không
+ * nối lại được vì lúc bắt tay có tra CSDL.
+ */
+function disconnectUser(userId, reason = 'REVOKED') {
+  if (!io || userId === undefined || userId === null) return;
+  const room = `user:${userId}`;
+  io.to(room).emit('auth:revoked', stamp({ reason }));
+  io.in(room).disconnectSockets(true);
+}
+
+/** Ngắt kết nối của một phiên khách — gọi sau khi phiên đóng (thanh toán, dọn bàn, khách tự đóng). */
+function disconnectGuest(sessionId) {
+  if (!io || !sessionId) return;
+  io.in(`guest:${sessionId}`).disconnectSockets(true);
+}
 
 /** Phát tới toàn bộ nhân viên đã đăng nhập. */
 function toStaff(event, payload) {
@@ -157,4 +202,6 @@ async function close() {
   io = null;
 }
 
-module.exports = { init, toStaff, toRole, toGuest, stats, close, getIO: () => io };
+module.exports = {
+  init, toStaff, toRole, toGuest, disconnectUser, disconnectGuest, stats, close, getIO: () => io,
+};

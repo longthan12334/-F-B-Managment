@@ -49,6 +49,8 @@ export function AuthProvider({ children }) {
     const data = await Api.login(username, password);
     // Api.login đã tự lưu token/refresh/user vào AsyncStorage
     if (data && data.user) setUserState(data.user);
+    // Bỏ socket của phiên trước (nếu còn) rồi nối bằng token mới (T12-H10)
+    disconnectSocket();
     connectSocket();
     return data && data.user;
   };

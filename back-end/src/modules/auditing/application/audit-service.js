@@ -104,8 +104,8 @@ async function record(payload, envelope) {
   });
 }
 
-async function list(filters) {
-  return repo.list(filters);
+async function list(filters, page) {
+  return repo.list(filters, page);
 }
 
 async function timelineFor(entity, entityId) {

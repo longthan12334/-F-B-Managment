@@ -8,6 +8,7 @@ import { Api, fmt } from '../api/client';
 import { useToast } from '../components/Toast';
 import { useSocket } from '../hooks/useSocket';
 import Modal from '../components/Modal';
+import Pager from '../components/Pager';
 
 const PAY_LABEL = {
   cash: 'Tiền mặt', card: 'Thẻ', transfer: 'Chuyển khoản',
@@ -18,16 +19,22 @@ const dt = (s) => s ? new Date(s).toLocaleString('vi-VN') : '—';
 
 export default function AdminInvoices() {
   const [list, setList] = useState([]);
+  const [meta, setMeta] = useState(null);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState(null);   // invoice object
   const toast = useToast();
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { setList(await Api.listInvoices() || []); }
+    // Phân trang ở server: trước đây chỉ thấy 50 hoá đơn mới nhất (T12-H8)
+    try {
+      const r = await Api.listInvoicesPage({ page, limit: 50 });
+      setList(r.items); setMeta(r.meta);
+    }
     catch (e) { toast.err('Không tải được hoá đơn', e.message); }
     finally   { setLoading(false); }
-  }, [toast]);
+  }, [toast, page]);
 
   useEffect(() => { load(); }, [load]);
   useSocket({ 'invoice:created': load });
@@ -89,6 +96,7 @@ export default function AdminInvoices() {
             </tbody>
           </table>
         </div>
+        <Pager meta={meta} onPage={setPage} disabled={loading} />
       </div>
 
       <Modal

@@ -22,7 +22,9 @@ export default function CashierOrders() {
     try {
       const [o, i] = await Promise.all([
         Api.listOrders({ status: 'pending,serving' }),
-        Api.listInvoices({ today: 'true' }),
+        // Server không có tham số today (L3) → lọc từ 0 giờ hôm nay theo giờ máy;
+        // listInvoices đọc đủ mọi trang nên không còn bị cắt ở 50 (T12-H8)
+        Api.listInvoices({ from: new Date(new Date().setHours(0, 0, 0, 0)).toISOString() }),
       ]);
       setOrders(o || []);
       setInvoices(i || []);

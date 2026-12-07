@@ -51,11 +51,8 @@ module.exports = {
     const sub = (event, fn) => eventBus.subscribe(event, fn, 'guest-access');
 
     // ── Nhân viên duyệt/từ chối → cập nhật trạng thái yêu cầu của khách ───
-    const onReviewed = async (p) => {
-      if (!p.guest_request_id) return;
-      const updated = await orderService.syncRequestStatus(p.guest_request_id, {
-        id: p.reviewer_id, name: p.reviewer_name,
-      });
+    const syncAndNotify = async (requestId, reviewer) => {
+      const updated = await orderService.syncRequestStatus(requestId, reviewer);
       if (!updated) return;
 
       // Đẩy kết quả về ĐÚNG phiên của khách đó (phòng riêng guest:<sid>)
@@ -66,6 +63,10 @@ module.exports = {
         reject_reason: updated.reject_reason,
         reviewed_by_name: updated.reviewed_by_name,
       });
+    };
+    const onReviewed = async (p) => {
+      if (!p.guest_request_id) return;
+      await syncAndNotify(p.guest_request_id, { id: p.reviewer_id, name: p.reviewer_name });
     };
     sub(EVENTS.ORDER_ITEM_CONFIRMED, onReviewed);
     sub(EVENTS.ORDER_ITEM_REJECTED, onReviewed);
@@ -79,6 +80,12 @@ module.exports = {
 
     // ── Dọn bàn / huỷ đơn → đóng phiên để khách không gọi tiếp vào đơn cũ ─
     sub(EVENTS.ORDER_CANCELLED, async (p) => {
+      // Lượt gọi món còn chờ duyệt bị huỷ theo đơn → báo "Đã huỷ" cho khách và
+      // rời hàng đợi của nhân viên (T12-M1). Làm TRƯỚC khi đóng phiên, vì đóng
+      // phiên sẽ ngắt kết nối realtime của khách.
+      for (const requestId of p.cancelled_guest_request_ids || []) {
+        await syncAndNotify(requestId, { id: p.actor_id, name: p.actor_name });
+      }
       if (!p.table_id) return;
       await sessionService.closeSessionsForTable(p.table_id, 'ORDER_CANCELLED');
     });
@@ -86,6 +93,8 @@ module.exports = {
     // ── Thông báo phiên khách đóng → cập nhật UI của chính khách đó ───────
     sub(EVENTS.GUEST_SESSION_CLOSED, async (p) => {
       realtime.toGuest(p.session_id, 'guest:session-closed', { reason: p.reason });
+      // Phiên đã đóng thì kết nối realtime của nó cũng đóng (T12-H10)
+      realtime.disconnectGuest(p.session_id);
     });
 
     // ── Tác vụ nền: hết hạn phiên cũ & ẩn danh dữ liệu kỹ thuật ──────────
@@ -101,6 +110,11 @@ module.exports = {
       }
     }, 30 * 60 * 1000);
     timer.unref();
+
+    // ── Đối soát lượt gọi món "mồ côi" (T12-M1) — dữ liệu cũ / sự kiện bị mất
+    orderService.reconcilePendingRequests()
+      .then((n) => { if (n) log.info(`Đã cập nhật ${n} lượt gọi món mồ côi (đơn đã đóng) khỏi trạng thái chờ duyệt`); })
+      .catch((err) => log.warn(`Đối soát lượt gọi món lỗi: ${err.message}`));
   },
 
   async healthCheck() {

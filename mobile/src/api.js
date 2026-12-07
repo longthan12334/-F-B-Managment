@@ -114,7 +114,7 @@ async function _doRefresh() {
 }
 
 async function request(path, opts = {}) {
-  const { method = 'GET', body, query, isForm, _retry = false, skipAuthRefresh = false } = opts;
+  const { method = 'GET', body, query, isForm, full = false, _retry = false, skipAuthRefresh = false } = opts;
   if (!_cache.base) {
     const e = new Error('Chưa cấu hình API. Vào Cài đặt để nhập URL.');
     e.code = 'NO_BASE'; throw e;
@@ -174,7 +174,24 @@ async function request(path, opts = {}) {
     }
     throw err;
   }
-  return json.data;
+  // full: trả cả meta (phân trang) thay vì chỉ data
+  return full ? { data: json.data, meta: json.meta || null } : json.data;
+}
+
+/**
+ * Đọc HẾT các trang của một danh sách phân trang ở server (T12-H8): màn đơn
+ * đang mở / hoá đơn hôm nay không được dừng ở 50 dòng đầu.
+ */
+async function requestAll(path, query = {}, pageSize = 200) {
+  const seen = new Map();
+  let page = 1; let pages = 1;
+  do {
+    const { data, meta } = await request(path, { query: { ...query, page, limit: pageSize }, full: true });
+    (data || []).forEach((x) => seen.set(x.id != null ? x.id : page + ':' + seen.size, x));
+    pages = (meta && meta.pages) || 1;
+    page += 1;
+  } while (page <= pages);
+  return Array.from(seen.values());
 }
 
 export const Api = {
@@ -205,7 +222,7 @@ export const Api = {
   clearTable: (id, reason) => request('/orders/clear-table/' + id,
     { method: 'POST', body: reason ? { reason } : {} }),
   // Orders
-  listOrders: (q) => request('/orders', { query: q }),
+  listOrders: (q) => requestAll('/orders', q),
   getOrder: (id) => request('/orders/' + id),
   getOpenOrderForTable: (tableId) => request('/orders/by-table/' + tableId),
   createOrder: (data) => request('/orders', { method:'POST', body: data }),
@@ -221,7 +238,7 @@ export const Api = {
   // Số tiền phải thu do server tính (chỉ món confirmed/served, thuế suất của server) — T12-H2
   previewCheckout: (orderId) => request('/invoices/preview', { method:'POST', body: { order_id: orderId } }),
   // Invoices
-  listInvoices: (q) => request('/invoices', { query: q }),
+  listInvoices: (q) => requestAll('/invoices', q),
   getInvoice: (id) => request('/invoices/' + id),
   // Stats
   statsOverview: (q) => request('/stats/overview', { query: q }),

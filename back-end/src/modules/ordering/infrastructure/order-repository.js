@@ -60,7 +60,8 @@ class OrderRepository {
     return row?.order_id ?? null;
   }
 
-  async findAll({ status, table_code, waiter_id, source, from, to } = {}) {
+  /** Điều kiện lọc danh sách đơn, dùng chung cho đọc trang và đếm tổng. */
+  _listWhere({ status, table_code, waiter_id, source, from, to } = {}) {
     const conds = [];
     const params = [];
     if (status) {
@@ -74,8 +75,24 @@ class OrderRepository {
     if (source)     { params.push(source);     conds.push(`source = $${params.length}`); }
     if (from)       { params.push(from);       conds.push(`created_at >= $${params.length}`); }
     if (to)         { params.push(to);         conds.push(`created_at <= $${params.length}`); }
-    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    return db.query(`SELECT * FROM orders ${where} ORDER BY created_at DESC LIMIT 500`, params);
+    return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params };
+  }
+
+  /**
+   * Một trang danh sách đơn + tổng số khớp bộ lọc (T12-H8). Trước đây lấy cứng
+   * 500 đơn mới nhất rồi cắt trong RAM → đơn thứ 501 trở đi không bao giờ hiện.
+   */
+  async findPage(filters = {}, { limit = 50, offset = 0 } = {}) {
+    const { where, params } = this._listWhere(filters);
+    const [rows, count] = await Promise.all([
+      db.query(
+        `SELECT * FROM orders ${where} ORDER BY created_at DESC, id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+      db.queryOne(`SELECT COUNT(*)::int AS n FROM orders ${where}`, params),
+    ]);
+    return { rows, total: count?.n || 0 };
   }
 
   async getItems(orderId, client = null) {
@@ -221,6 +238,32 @@ class OrderRepository {
        RETURNING *`,
       [guestRequestId, status, reviewer_id || null, reject_reason || null]
     );
+  }
+
+  /**
+   * Huỷ mọi món còn chờ duyệt của một đơn — gọi trong transaction huỷ đơn
+   * (T12-M1). Trả về các dòng đã đổi để biết lượt gọi món nào của khách bị ảnh hưởng.
+   */
+  async cancelPendingItems(orderId, { actor_id, reason } = {}, client) {
+    return db.runner(client).query(
+      `UPDATE order_items SET status = 'cancelled', reviewed_by = $2, reviewed_at = NOW(), reject_reason = $3
+       WHERE order_id = $1 AND status = 'pending_confirm'
+       RETURNING *`,
+      [orderId, actor_id || null, reason || null]
+    );
+  }
+
+  /** Trong các lượt gọi món `ids`, lượt nào còn món chờ duyệt trong một đơn đang mở (T12-M1). */
+  async openPendingGuestRequestIds(ids) {
+    if (!ids?.length) return [];
+    const rows = await db.query(
+      `SELECT DISTINCT oi.guest_request_id AS id
+       FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE oi.guest_request_id = ANY($1::uuid[])
+         AND oi.status = 'pending_confirm' AND o.status IN (${OPEN_SQL})`,
+      [ids]
+    );
+    return rows.map((r) => r.id);
   }
 
   async deleteItem(itemId, client) {
