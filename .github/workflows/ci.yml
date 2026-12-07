@@ -59,6 +59,9 @@ jobs:
       S3_PUBLIC_URL: http://127.0.0.1:9000
       SEED_ON_BOOT: "true"
       TEST_BASE: http://127.0.0.1:3000
+      # e2e rồi realtime chạy liền nhau trên cùng một IP, quá 30 request/phút vào
+      # /api/public → 429. Chỉ nới trong CI; server thật vẫn mặc định 30/phút.
+      RL_PUBLIC_MAX: "300"
     steps:
       - uses: actions/checkout@v5
 

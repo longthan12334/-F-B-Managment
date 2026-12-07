@@ -26,6 +26,15 @@ const qrParam = validateParams({ qrKey: { required: true, type: 'string', minLen
 const meta = (req) => ({ ip: req.clientIp || req.ip, userAgent: req.headers['user-agent'] });
 
 /**
+ * Khách chủ động kết thúc phiên (bấm "Xong").
+ * PHẢI khai báo trước POST /session/:qrKey: Express khớp route theo thứ tự, nên
+ * trước đây chữ "close" bị hiểu là một mã QR → luôn 404 (T12-M3).
+ */
+router.post('/session/close', requireGuestSession, asyncHandler(async (req, res) =>
+  ok(res, await sessionService.closeSession(req.guestSession), { message: 'Đã kết thúc phiên gọi món' })
+));
+
+/**
  * Bước 1 — Khách quét QR: mở phiên (hoặc tiếp tục phiên cũ nếu còn hiệu lực).
  * Trả về guest token để lưu trong localStorage.
  */
@@ -96,11 +105,6 @@ router.post('/orders', requireGuestSession,
  */
 router.get('/orders', requireGuestSession, asyncHandler(async (req, res) =>
   ok(res, await orderService.orderHistory(req.guestSession))
-));
-
-/** Khách chủ động kết thúc phiên (bấm "Xong"). */
-router.post('/session/close', requireGuestSession, asyncHandler(async (req, res) =>
-  ok(res, await sessionService.closeSession(req.guestSession), { message: 'Đã kết thúc phiên gọi món' })
 ));
 
 module.exports = router;

@@ -60,14 +60,18 @@ class TableRepository {
     );
   }
 
-  /** Tra bàn từ tham số trên URL mã QR: ưu tiên qr_slug, dự phòng mã bàn. */
+  /**
+   * Tra bàn từ tham số trên URL mã QR — CHỈ theo qr_slug (chuỗi ngẫu nhiên).
+   * Đã bỏ đường lùi "tra theo mã bàn" (T12-H6): mã bàn đếm được (T1-01, T1-02…)
+   * nên ai cũng gõ được /order/T1-02 để gọi món vào bàn khác. Mọi bàn đều có
+   * qr_slug (migration 003 sinh cho bàn cũ, bàn mới tạo kèm slug).
+   */
   async findByQrKey(key) {
-    const bySlug = await db.queryOne(
+    return db.queryOne(
       `SELECT t.*, z.name AS zone_name
        FROM tables t LEFT JOIN dining_zones z ON z.code = t.zone
        WHERE t.qr_slug = $1`, [String(key).toLowerCase()]
     );
-    return bySlug || this.findByCode(key);
   }
 
   async create({ code, zone, capacity, note }) {

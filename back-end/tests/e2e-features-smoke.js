@@ -269,7 +269,8 @@ async function main() {
   const resv = await api('POST', '/api/reservations/public', {
     body: { customer_name: 'Anh Tuấn', phone: rPhone, party_size: 2, reserved_at: at19, note: 'Gần cửa sổ' },
   });
-  check('Khách đặt online → chờ xác nhận, có mã, tự xếp bàn', resv.status === 201 && resv.data?.status === 'pending' && /^DB/.test(resv.data?.code) && resv.data?.table_code,
+  // T12-H11: yêu cầu online chưa giữ bàn — nhân viên xác nhận mới xếp bàn
+  check('Khách đặt online → chờ xác nhận, có mã, CHƯA giữ bàn', resv.status === 201 && resv.data?.status === 'pending' && /^DB/.test(resv.data?.code) && !resv.data?.table_code,
     short(resv.body));
   check('Phản hồi công khai che SĐT', resv.data?.phone === undefined && /\*\*\*\*/.test(resv.data?.phone_masked || ''));
   const look = await api('GET', `/api/reservations/public/${resv.data.code}?phone=${rPhone}`);
@@ -280,8 +281,10 @@ async function main() {
   const staffList = (await api('GET', `/api/reservations?date=${tomorrow}`, { token: cashier.token })).data || [];
   const mine = staffList.find((x) => x.code === resv.data.code);
   check('Nhân viên thấy lượt đặt trong ngày', Boolean(mine));
+  const conf = await api('POST', `/api/reservations/${mine.id}/status`, { token: cashier.token, body: { status: 'confirmed' } });
+  check('Nhân viên xác nhận lượt đặt online → hệ thống xếp bàn', conf.data?.status === 'confirmed' && Boolean(conf.data?.table_code), short(conf.body));
   const tables = (await api('GET', '/api/tables', { token: admin.token })).data || [];
-  const sameTable = tables.find((t) => t.code === mine.table_code);
+  const sameTable = tables.find((t) => t.code === conf.data?.table_code);
   const clash = await api('POST', '/api/reservations', {
     token: cashier.token,
     body: { customer_name: 'Khách gọi điện', phone: '0987654321', party_size: 2, reserved_at: `${tomorrow}T20:00:00+07:00`, table_id: sameTable.id },
@@ -292,8 +295,6 @@ async function main() {
     body: { customer_name: 'Khách gọi điện', phone: '0987654321', party_size: 2, reserved_at: `${tomorrow}T21:00:00+07:00`, table_id: sameTable.id },
   });
   check('Cùng bàn, khung giờ kế tiếp (21:00) → được, xác nhận ngay', later.status === 201 && later.data?.status === 'confirmed', short(later.body));
-  const conf = await api('POST', `/api/reservations/${mine.id}/status`, { token: cashier.token, body: { status: 'confirmed' } });
-  check('Nhân viên xác nhận lượt đặt online', conf.data?.status === 'confirmed');
   const badTrans = await api('POST', `/api/reservations/${mine.id}/status`, { token: cashier.token, body: { status: 'completed' } });
   check('Chuyển trạng thái sai thứ tự → 409', badTrans.status === 409);
   const cancel = await api('POST', `/api/reservations/public/${resv.data.code}/cancel`, { body: { phone: rPhone } });
@@ -305,6 +306,20 @@ async function main() {
   check('Huỷ xong → bàn trống lại cho khung giờ đó', reuse.status === 201, short(reuse.body));
   await api('POST', `/api/reservations/${reuse.data?.id}/status`, { token: cashier.token, body: { status: 'cancelled' } });
   await api('POST', `/api/reservations/${later.data?.id}/status`, { token: cashier.token, body: { status: 'cancelled' } });
+
+  // T12-H11: trước đây giới hạn 3 lượt/SĐT kiểm ngoài khoá → gửi song song lọt hết
+  const hPhone = `07${String(Date.now()).slice(-8)}`;
+  const dayPlus = (k) => new Date(Date.now() + k * 86400000 + 7 * 3600000).toISOString().slice(0, 10);
+  const burst = await Promise.all([2, 3, 4, 5, 6].map((k) => api('POST', '/api/reservations/public', {
+    body: { customer_name: 'Khách thử giới hạn', phone: hPhone, party_size: 2, reserved_at: `${dayPlus(k)}T19:00:00+07:00` },
+  })));
+  const accepted = burst.filter((r) => r.status === 201);
+  check('H11: 5 yêu cầu song song cùng SĐT → đúng 3 được nhận, còn lại 409',
+    accepted.length === 3 && burst.filter((r) => r.status === 409).length === 2, burst.map((r) => r.status).join(', '));
+  check('H11: các yêu cầu được nhận đều chưa giữ bàn', accepted.every((r) => !r.data?.table_code));
+  for (const r of accepted) {
+    await api('POST', `/api/reservations/public/${r.data.code}/cancel`, { body: { phone: hPhone } });
+  }
 
   // ─── I. Kho nguyên liệu ───────────────────────────────────────────────────
   section('I. Kho nguyên liệu');

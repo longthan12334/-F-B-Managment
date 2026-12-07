@@ -53,6 +53,19 @@ export const toTableVM = (t) => ({ ...t,
   spent: t.current_amount, mins: t.minutes_occupied, open_order_id: t.current_order_id });
 
 let _refreshing = null;
+
+/** true nếu refresh token trong localStorage đã được tab khác thay (chờ tối đa 3 giây khi server báo REFRESH_ROTATED). */
+async function _otherTabRotated(usedToken, code) {
+  const changed = () => Boolean(tokenStore.refresh) && tokenStore.refresh !== usedToken;
+  if (changed()) return true;
+  if (code !== 'REFRESH_ROTATED') return false;
+  for (let i = 0; i < 15; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    if (changed()) return true;
+  }
+  return false;
+}
+
 async function _doRefresh() {
   if (_refreshing) return _refreshing;
   const rt = tokenStore.refresh;
@@ -67,6 +80,10 @@ async function _doRefresh() {
       const text = await res.text();
       let json; try { json = text ? JSON.parse(text) : {}; } catch { json = {}; }
       if (!res.ok || json.success === false) {
+        // Tab khác cùng làm mới bằng token này và đã thắng (server trả
+        // REFRESH_ROTATED, T12-H5): chờ tab đó lưu token mới vào localStorage
+        // rồi dùng luôn, KHÔNG xoá — xoá sẽ đăng xuất cả tab vừa làm mới xong.
+        if (await _otherTabRotated(rt, json.error && json.error.code)) return true;
         tokenStore.clear();
         AuthEvents.emit('session-expired', { reason: (json.error && json.error.code) || 'REFRESH_FAILED' });
         return false;

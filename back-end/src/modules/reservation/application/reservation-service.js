@@ -27,8 +27,8 @@ async function activeTables() {
 }
 
 /** Tìm bàn (hoặc kiểm tra bàn chỉ định) cho khoảng thời gian. */
-async function resolveTable({ tableId, partySize, start, end, excludeId, client }) {
-  const tables = await activeTables();
+async function resolveTable({ tableId, partySize, start, end, excludeId, client, tables: given }) {
+  const tables = given || await activeTables();
   const bookings = await repo.findActiveBetween(start, end, client);
   if (tableId) {
     const t = tables.find((x) => x.id === tableId);
@@ -72,8 +72,9 @@ async function availability({ date, party_size }) {
 
 /**
  * Tạo lượt đặt.
- *  • Khách tự đặt online  → pending, hệ thống tự xếp bàn nhỏ nhất đủ chỗ.
- *  • Nhân viên ghi nhận   → confirmed ngay, có thể chỉ định bàn.
+ *  • Khách tự đặt online  → pending, KHÔNG giữ bàn: chỉ kiểm còn bàn phù hợp;
+ *                           bàn được xếp khi nhân viên xác nhận (T12-H11).
+ *  • Nhân viên ghi nhận   → confirmed ngay, giữ bàn, có thể chỉ định bàn.
  */
 async function create(input, { actor = null, source = 'online' } = {}) {
   const staff = Boolean(actor);
@@ -84,20 +85,30 @@ async function create(input, { actor = null, source = 'online' } = {}) {
   const start = v.reserved_at;
   const end = new Date(start.getTime() + duration * 60000);
 
-  // Chống một số điện thoại giữ quá nhiều bàn cùng lúc (spam đặt ảo)
-  if (!staff) {
-    const mine = (await repo.list({ phone, status: 'pending,confirmed' }))
-      .filter((r) => new Date(r.reserved_at) > new Date());
-    if (mine.length >= 3) throw AppError.conflict('Số điện thoại này đang có 3 lượt đặt chưa diễn ra. Vui lòng liên hệ nhà hàng.');
-  }
-
   for (let attempt = 1; ; attempt++) {
     try {
       const saved = await db.transaction(async (client) => {
         // Tuần tự hoá việc xếp bàn: hai khách cùng đặt sẽ không cùng chọn một bàn
         await client.query("SELECT pg_advisory_xact_lock(hashtext('reservation:assign'))");
-        const table = await resolveTable({ tableId: input.table_id, partySize: v.party_size, start, end, client });
+        const tables = await activeTables();
+
+        // Chống đặt ảo: đếm SAU khi giữ khoá. Trước đây bước đếm theo SĐT nằm
+        // ngoài khoá nên 8 request song song cùng một SĐT lọt được 5 (T12-H11).
+        if (!staff) {
+          domain.assertCanRequestOnline({
+            upcomingByPhone: await repo.countUpcomingByPhone(phone, client),
+            pendingInWindow: await repo.countPendingBetween(start, end, client),
+            activeTables: tables.length,
+          });
+        }
+
+        // Khách online không được chọn bàn (createSchema không có table_id, nhưng
+        // validateBody không loại trường lạ nên phải bỏ ở đây).
+        const table = await resolveTable({
+          tableId: staff ? input.table_id : undefined, partySize: v.party_size, start, end, client, tables,
+        });
         if (!table && !staff) throw AppError.conflict(NO_TABLE_MSG);
+        const held = staff ? table : null; // lượt online không giữ bàn
         return repo.insert({
           code: domain.newCode(),
           customer_name: v.customer_name,
@@ -105,8 +116,8 @@ async function create(input, { actor = null, source = 'online' } = {}) {
           party_size: v.party_size,
           reserved_at: start,
           ends_at: end,
-          table_id: table?.id || null,
-          table_code: table?.code || null,
+          table_id: held?.id || null,
+          table_code: held?.code || null,
           status: staff ? STATUS.CONFIRMED : STATUS.PENDING,
           source: staff ? (source === 'walk_in' ? 'walk_in' : 'phone') : 'online',
           note: input.note ? String(input.note).trim().slice(0, 500) : null,
@@ -198,9 +209,10 @@ async function update(id, input, actor) {
 
       await client.query("SELECT pg_advisory_xact_lock(hashtext('reservation:assign'))");
       // Giữ bàn cũ nếu vẫn hợp lệ; nhân viên chọn bàn khác thì kiểm tra bàn đó;
-      // chưa có bàn thì hệ thống tự xếp.
+      // chưa có bàn thì hệ thống tự xếp — trừ yêu cầu còn chờ xác nhận: không
+      // tự giữ bàn cho nó, bàn được xếp lúc xác nhận (T12-H11).
       const wantTable = input.table_id || r.table_id;
-      const table = await resolveTable({
+      const table = (!wantTable && r.status === STATUS.PENDING) ? null : await resolveTable({
         tableId: wantTable || undefined, partySize: v.party_size, start, end, excludeId: r.id, client,
       });
 

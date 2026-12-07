@@ -10,6 +10,7 @@
 //  được access token hết hạn có thể tự ký refresh token. Vì vậy `config.js`
 //  chặn khởi động ở production nếu hai secret trùng nhau.
 // =============================================================================
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { config } = require('../../../shared/config');
 
@@ -29,8 +30,12 @@ const REFRESH_TTL = toSeconds(config.auth.refreshExpires);
 const signAccessToken = (payload) =>
   jwt.sign({ ...payload, typ: 'access' }, config.auth.jwtSecret, { expiresIn: config.auth.jwtExpires });
 
+// jwtid ngẫu nhiên: JWT chỉ khác nhau ở `iat` (tính bằng GIÂY), nên hai lần
+// phát cho cùng một người trong cùng một giây từng cho ra cùng một chuỗi token
+// → trùng token_hash (UNIQUE) → lỗi 500 khi refresh song song (T12-H5).
 const signRefreshToken = (payload) =>
-  jwt.sign({ ...payload, typ: 'refresh' }, config.auth.refreshSecret, { expiresIn: config.auth.refreshExpires });
+  jwt.sign({ ...payload, typ: 'refresh' }, config.auth.refreshSecret,
+    { expiresIn: config.auth.refreshExpires, jwtid: crypto.randomUUID() });
 
 /** Xác minh access token. Ném JsonWebTokenError / TokenExpiredError. */
 function verifyAccessToken(token) {

@@ -5,6 +5,7 @@
 //  Service không biết Express: nhận dữ liệu thuần, trả dữ liệu thuần, ném
 //  AppError. Nhờ vậy có thể gọi từ HTTP, từ CLI hoặc từ test.
 // =============================================================================
+const db = require('../../../platform/database/pool');
 const users = require('../infrastructure/user-repository');
 const tokens = require('../infrastructure/refresh-token-repository');
 const tokenService = require('./token-service');
@@ -13,32 +14,44 @@ const { AppError } = require('../../../shared/errors');
 const EVENTS = require('../../../platform/events/event-names');
 const bus = require('../../../platform/events/event-bus');
 
+/**
+ * Token vừa bị xoay vòng trong khoảng này mà lại được gửi lên thì coi là hai
+ * request làm mới chạy cùng lúc (hai tab, web + mobile), KHÔNG phải token bị
+ * đánh cắp đem dùng lại: trả 401 REFRESH_ROTATED, không đăng xuất mọi thiết bị.
+ * Request đến sau vẫn không nhận được token mới nào (T12-H5).
+ */
+const ROTATION_RACE_WINDOW_MS = 10_000;
+
+/** Ký cặp token (chưa lưu). */
+function signPair(user) {
+  return {
+    token: tokenService.signAccessToken(toTokenPayload(user)),
+    refresh_token: tokenService.signRefreshToken({ id: user.id, role: user.role, username: user.username }),
+    expires_in: tokenService.accessTtlSeconds(),
+    refresh_expires_in: tokenService.refreshTtlSeconds(),
+    token_type: 'Bearer',
+  };
+}
+
+const refreshRow = (user, pair, meta) => ({
+  user_id: user.id,
+  token: pair.refresh_token,
+  expires_at: new Date(Date.now() + tokenService.refreshTtlSeconds() * 1000),
+  user_agent: meta.userAgent || null,
+  ip: meta.ip || null,
+});
+
 /** Phát hành cặp token và lưu hash refresh token. */
 async function issueTokens(user, meta = {}) {
-  const accessToken = tokenService.signAccessToken(toTokenPayload(user));
-  const refreshToken = tokenService.signRefreshToken({
-    id: user.id, role: user.role, username: user.username,
-  });
-
-  const expires_at = new Date(Date.now() + tokenService.refreshTtlSeconds() * 1000);
+  const pair = signPair(user);
   try {
-    await tokens.store({
-      user_id: user.id, token: refreshToken, expires_at,
-      user_agent: meta.userAgent || null, ip: meta.ip || null,
-    });
+    await tokens.store(refreshRow(user, pair, meta));
   } catch (err) {
     // Fail-closed: không ghi được phiên thì không phát token (nếu không sẽ có
     // token hợp lệ mà hệ thống không thể thu hồi).
     throw AppError.internal('Không tạo được phiên đăng nhập, vui lòng thử lại', err);
   }
-
-  return {
-    token: accessToken,
-    refresh_token: refreshToken,
-    expires_in: tokenService.accessTtlSeconds(),
-    refresh_expires_in: tokenService.refreshTtlSeconds(),
-    token_type: 'Bearer',
-  };
+  return pair;
 }
 
 async function login({ username, password }, meta = {}) {
@@ -65,7 +78,12 @@ async function login({ username, password }, meta = {}) {
   return { ...issued, user: toPublic(user) };
 }
 
-/** Làm mới phiên; xoay vòng refresh token (token cũ bị thu hồi ngay). */
+/**
+ * Làm mới phiên; xoay vòng refresh token (token cũ bị thu hồi ngay).
+ *
+ * Chiếm token cũ và lưu token mới trong MỘT transaction (T12-H5): hai request
+ * song song cùng một refresh token thì chỉ một request nhận token mới.
+ */
 async function refresh({ refresh_token }, meta = {}) {
   if (!refresh_token) throw AppError.validation('Thiếu refresh_token');
 
@@ -76,24 +94,39 @@ async function refresh({ refresh_token }, meta = {}) {
     throw AppError.unauthorized('Refresh token không hợp lệ hoặc đã hết hạn', 'REFRESH_INVALID');
   }
 
-  const stored = await tokens.findActive(refresh_token);
-  if (!stored) {
-    // Token đúng chữ ký nhưng đã bị thu hồi → nhiều khả năng bị tái sử dụng
-    // (token replay). Thu hồi toàn bộ phiên của tài khoản cho an toàn.
-    await tokens.revokeAllForUser(decoded.id).catch(() => {});
-    throw AppError.unauthorized('Phiên đăng nhập đã bị thu hồi, vui lòng đăng nhập lại', 'REFRESH_INVALID');
-  }
-
   const user = await users.findById(decoded.id);
   if (!user || !user.is_active) {
     await tokens.revokeAllForUser(decoded.id).catch(() => {});
     throw AppError.unauthorized('Tài khoản không còn hoạt động', 'REFRESH_INVALID');
   }
 
-  const issued = await issueTokens(user, meta);
-  await tokens.revoke(refresh_token, issued.refresh_token);
+  const pair = signPair(user);
+  let rotated;
+  try {
+    rotated = await db.transaction(async (client) => {
+      const claimed = await tokens.claimForRotation(refresh_token, pair.refresh_token, client);
+      if (!claimed) return false;
+      await tokens.store(refreshRow(user, pair, meta), client);
+      return true;
+    });
+  } catch (err) {
+    throw AppError.internal('Không tạo được phiên đăng nhập, vui lòng thử lại', err);
+  }
 
-  return { ...issued, user: toPublic(user) };
+  if (!rotated) {
+    const row = await tokens.findByToken(refresh_token);
+    const justRotated = row?.revoked_at && row.replaced_by
+      && Date.now() - new Date(row.revoked_at).getTime() < ROTATION_RACE_WINDOW_MS;
+    if (justRotated) {
+      throw AppError.unauthorized('Phiên vừa được làm mới ở cửa sổ hoặc thiết bị khác, vui lòng thử lại', 'REFRESH_ROTATED');
+    }
+    // Token đúng chữ ký nhưng đã bị thu hồi từ trước → nhiều khả năng bị tái sử
+    // dụng (token replay). Thu hồi toàn bộ phiên của tài khoản cho an toàn.
+    await tokens.revokeAllForUser(decoded.id).catch(() => {});
+    throw AppError.unauthorized('Phiên đăng nhập đã bị thu hồi, vui lòng đăng nhập lại', 'REFRESH_INVALID');
+  }
+
+  return { ...pair, user: toPublic(user) };
 }
 
 async function logout({ refresh_token, all }, actor = null) {

@@ -200,7 +200,9 @@ export const Api = {
   listTables: async (q) => ((await request('/tables', { query: q })) || []).map(toTableVM),
   setTableActive: (id, isActive) => request('/tables/' + id + '/active',
     { method: 'PATCH', body: { is_active: !!isActive } }),
-  clearTable: (id, reason) => request('/tables/' + id + '/clear',
+  // Dọn bàn thuộc module ordering: POST /orders/clear-table/:tableId. Route cũ
+  // /tables/:id/clear đã bị gỡ ở back-end nên nút dọn bàn trên mobile luôn 404 (T12-M8).
+  clearTable: (id, reason) => request('/orders/clear-table/' + id,
     { method: 'POST', body: reason ? { reason } : {} }),
   // Orders
   listOrders: (q) => request('/orders', { query: q }),

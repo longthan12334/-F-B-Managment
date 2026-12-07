@@ -258,6 +258,17 @@ test('roles: phục vụ không huỷ được đơn hay món đã tính tiền 
   assert.equal(roles.can('kitchen', 'order.cancel'), false);
 });
 
+test('token: hai refresh token phát trong cùng một giây vẫn khác nhau (T12-H5)', () => {
+  const tokenService = require('../src/modules/identity/application/token-service');
+  const payload = { id: '00000000-0000-0000-0000-000000000001', role: 'cashier', username: 'cashier' };
+  const a = tokenService.signRefreshToken(payload);
+  const b = tokenService.signRefreshToken(payload);
+  assert.notEqual(a, b, 'trùng token → trùng token_hash (UNIQUE) → lỗi 500');
+  const da = tokenService.verifyRefreshToken(a);
+  assert.ok(da.jti && da.jti !== tokenService.verifyRefreshToken(b).jti);
+  assert.equal(da.typ, 'refresh');
+});
+
 test('roles: hành động chưa khai báo thì mặc định TỪ CHỐI', () => {
   assert.equal(roles.can('admin', 'hanh.dong.khong.ton.tai'), false);
 });
