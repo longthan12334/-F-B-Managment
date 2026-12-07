@@ -211,11 +211,4 @@ async function listInvoices(filters) {
   return withItems.map((inv) => domain.toView(inv, inv.items));
 }
 
-/** Một trang hoá đơn kèm tổng số — cho màn quản trị (T12-H8). */
-async function listInvoicesPage(filters, { limit, offset } = {}) {
-  const { rows, total } = await repo.findPage(filters, { limit, offset });
-  const withItems = await repo.attachItemsBulk(rows);
-  return { items: withItems.map((inv) => domain.toView(inv, inv.items)), total };
-}
-
-module.exports = { checkout, previewCheckout, getInvoice, listInvoices, listInvoicesPage };
+module.exports = { checkout, previewCheckout, getInvoice, listInvoices };

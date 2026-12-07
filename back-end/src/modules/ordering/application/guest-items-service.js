@@ -112,14 +112,9 @@ async function reviewGuestRequest(guestRequestId, { approve, reason, reviewer })
   const targetStatus = approve ? ITEM_STATUS.CONFIRMED : ITEM_STATUS.REJECTED;
 
   const result = await db.transaction(async (client) => {
-    // Khoá đơn chứa lượt gọi món trước khi đổi trạng thái món (T12-C1), rồi
-    // kiểm đơn còn mở: đơn đã huỷ/đã thanh toán thì không duyệt thêm món vào
-    // được — trước đây duyệt được, đơn đã huỷ mang tiền (T12-M1).
+    // Khoá đơn chứa lượt gọi món trước khi đổi trạng thái món (T12-C1)
     const lockedOrderId = await repo.orderIdOfGuestRequest(guestRequestId, client);
-    if (lockedOrderId) {
-      const order = await repo.findByIdForUpdate(lockedOrderId, client);
-      domain.assertOpen(order, 'duyệt món của khách');
-    }
+    if (lockedOrderId) await repo.findByIdForUpdate(lockedOrderId, client);
 
     const affected = await repo.setItemsStatusByRequest(
       guestRequestId, targetStatus,

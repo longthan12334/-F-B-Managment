@@ -71,12 +71,6 @@ module.exports = {
   /** Các dòng món thuộc một lượt khách gửi (để dựng lịch sử cho khách). */
   itemsOfGuestRequest: guestItems.itemsOfGuestRequest,
 
-  /**
-   * Lọc các lượt gọi món còn THỰC SỰ chờ duyệt: còn món pending_confirm trong
-   * một đơn đang mở. Hàng đợi của guest-access dùng để bỏ lượt "mồ côi" (T12-M1).
-   */
-  openPendingGuestRequestIds: (ids) => repo.openPendingGuestRequestIds(ids),
-
   // ── Dành cho kitchen (màn hình bếp) ─────────────────────────────────────
   /** Món bếp cần làm + món vừa ra trong `recentMinutes` phút. */
   listKitchenItems: (opts) => repo.findKitchenItems(opts),

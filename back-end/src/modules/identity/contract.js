@@ -12,7 +12,6 @@
 // =============================================================================
 const users = require('./infrastructure/user-repository');
 const tokenService = require('./application/token-service');
-const authService = require('./application/auth-service');
 const middleware = require('./interface/auth-middleware');
 const { ROLES, ALL_ROLES, can, actionsFor } = require('./domain/roles');
 const { toPublic } = require('./domain/user');
@@ -32,13 +31,8 @@ module.exports = {
   requirePermission: middleware.requirePermission,
   optionalAuth: middleware.optionalAuth,
 
-  // ── Xác minh token ──────────────────────────────────────────────────────
+  // ── Xác minh token (platform/realtime dùng để xác thực WebSocket) ───────
   verifyAccessToken: tokenService.verifyAccessToken,
-  /**
-   * platform/realtime dùng để xác thực WebSocket: chữ ký JWT + tài khoản còn
-   * hoạt động trong CSDL; trả vai trò hiện tại và `exp` của token (T12-H10).
-   */
-  verifySocketToken: authService.verifySocketToken,
 
   // ── Truy vấn chỉ-đọc (read model) ───────────────────────────────────────
   /** Thông tin công khai của một nhân viên (không gồm password_hash). */

@@ -5,7 +5,7 @@ const express = require('express');
 const service = require('../application/order-service');
 const guestItems = require('../application/guest-items-service');
 const identity = require('../../identity/contract');
-const { ok, created, paged, pageQuery, asyncHandler } = require('../../../shared/http');
+const { ok, created, paged, paginateArray, asyncHandler } = require('../../../shared/http');
 const { validateBody, validateParams } = require('../../../shared/validation');
 const { ORDER_STATUS } = require('../domain/order');
 
@@ -16,16 +16,16 @@ router.use(identity.requireAuth);
 
 // ─── Đọc ────────────────────────────────────────────────────────────────────
 router.get('/', identity.requirePermission('order.read'), asyncHandler(async (req, res) => {
-  const { page, limit, offset } = pageQuery(req.query);
-  const { items, total } = await service.listOrders({
+  const all = await service.listOrders({
     status: req.query.status,
     table_code: req.query.table_code,
     waiter_id: req.query.waiter_id,
     source: req.query.source,
     from: req.query.from,
     to: req.query.to,
-  }, { limit, offset });
-  return paged(res, { items, total, page, limit, message: `Danh sách đơn (${total})` });
+  });
+  const r = paginateArray(all, req.query);
+  return paged(res, { ...r, message: `Danh sách đơn (${r.total})` });
 }));
 
 /** Hàng đợi món khách gọi qua QR đang chờ nhân viên duyệt. */

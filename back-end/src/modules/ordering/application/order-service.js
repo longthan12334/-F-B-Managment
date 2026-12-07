@@ -86,11 +86,9 @@ async function priceLines(rawLines, { source = ITEM_SOURCE.STAFF, status = ITEM_
 
 // ─── Use-cases: đọc ──────────────────────────────────────────────────────────
 
-/** Một trang danh sách đơn kèm tổng số (T12-H8). */
-async function listOrders(filters, { limit, offset } = {}) {
-  const { rows, total } = await repo.findPage(filters, { limit, offset });
-  const items = await Promise.all(rows.map(async (o) => domain.toView(o, await repo.getItems(o.id))));
-  return { items, total };
+async function listOrders(filters) {
+  const orders = await repo.findAll(filters);
+  return Promise.all(orders.map(async (o) => domain.toView(o, await repo.getItems(o.id))));
 }
 
 async function getOrder(id) {
@@ -287,24 +285,17 @@ async function updateStatus(orderId, status, actor) {
 
 /** Huỷ đơn, không lập hoá đơn. Quyền order.cancel kiểm ở route; đơn có món tính tiền phải có lý do. */
 async function cancelOrder(orderId, reason, actor) {
-  const { order, items, voided } = await db.transaction(async (client) => {
+  const { order, items } = await db.transaction(async (client) => {
     const existing = await repo.findByIdForUpdate(orderId, client);
     if (!existing) throw AppError.notFound('Đơn hàng không tồn tại');
     domain.assertTransition(existing.status, ORDER_STATUS.CANCELLED);
     domain.assertCancelReason(await repo.getItems(orderId, client), reason);
     const cancelled = await repo.cancel(orderId, reason ? String(reason).trim().slice(0, 255) : null, client);
-    // Món khách gọi còn chờ duyệt đi theo đơn (T12-M1): huỷ luôn trong cùng
-    // transaction, để hàng đợi không còn yêu cầu "mồ côi" và không ai duyệt
-    // được món vào đơn đã huỷ.
-    const voidedItems = await repo.cancelPendingItems(orderId,
-      { actor_id: actor?.id, reason: 'Đơn đã bị huỷ' }, client);
-    return { order: cancelled, items: await repo.getItems(orderId, client), voided: voidedItems };
+    return { order: cancelled, items: await repo.getItems(orderId, client) };
   });
 
   bus.publish(EVENTS.ORDER_CANCELLED, eventPayload(order, items, {
     reason, actor_id: actor?.id, actor_name: actor?.full_name,
-    // guest-access cập nhật trạng thái các lượt gọi món này thành "Đã huỷ"
-    cancelled_guest_request_ids: [...new Set(voided.map((i) => i.guest_request_id).filter(Boolean))],
   }), { actor: actor?.full_name });
 
   return domain.toView(order, items);

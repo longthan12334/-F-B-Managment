@@ -1,30 +1,24 @@
 // =============================================================================
-//  AdminLogs — nhật ký hoạt động, phân trang ở server (T12-H8)
+//  AdminLogs — bảng nhật ký 200 hoạt động gần nhất
 // =============================================================================
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Api } from '../api/client';
 import { useToast } from '../components/Toast';
-import Pager from '../components/Pager';
 
 const dt = (s) => s ? new Date(s).toLocaleString('vi-VN') : '—';
 
 export default function AdminLogs() {
   const [logs, setLogs] = useState([]);
-  const [meta, setMeta] = useState(null);
-  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const toast = useToast();
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const r = await Api.listLogsPage({ page, limit: 100 });
-      setLogs(r.items); setMeta(r.meta);
-    }
+    try { setLogs(await Api.listLogs({ limit: 200 }) || []); }
     catch (e) { toast.err('Không tải được nhật ký', e.message); }
     finally   { setLoading(false); }
-  }, [toast, page]);
+  }, [toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -33,7 +27,7 @@ export default function AdminLogs() {
       <div className="flex items-center justify-between mb-6 gap-3">
         <div>
           <h1 className="text-2xl font-bold text-on-surface">Nhật ký hệ thống</h1>
-          <p className="text-sm text-muted">Mới nhất ở trên cùng.</p>
+          <p className="text-sm text-muted">200 hoạt động gần nhất.</p>
         </div>
         <button onClick={load} className="btn-ghost text-sm py-2" disabled={loading}>
           <RefreshCw className={'w-4 h-4 ' + (loading ? 'animate-spin' : '')} />
@@ -76,7 +70,6 @@ export default function AdminLogs() {
             </tbody>
           </table>
         </div>
-        <Pager meta={meta} onPage={setPage} disabled={loading} />
       </div>
     </div>
   );

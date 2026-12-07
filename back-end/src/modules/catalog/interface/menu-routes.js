@@ -5,7 +5,7 @@ const express = require('express');
 const multer = require('multer');
 const service = require('../application/menu-service');
 const identity = require('../../identity/contract');   // ← dùng CONTRACT của module khác
-const { ok, created, paged, paginateOrAll, asyncHandler } = require('../../../shared/http');
+const { ok, created, paged, paginateArray, asyncHandler } = require('../../../shared/http');
 const { validateParams } = require('../../../shared/validation');
 const { config } = require('../../../shared/config');
 const { ALLOWED_IMAGE_TYPES } = require('../domain/menu-item');
@@ -36,8 +36,7 @@ router.get('/', identity.requireAuth, asyncHandler(async (req, res) => {
   if (category && category !== 'all') filters.category_code = category;
 
   const all = await service.listItems(filters);
-  // Không gửi page/limit → trả hết món: phục vụ phải thấy cả món thứ 51 (T12-H8)
-  const r = paginateOrAll(all, { page, limit });
+  const r = paginateArray(all, { page, limit });
   return paged(res, { ...r, message: `Thực đơn (${r.total} món)` });
 }));
 

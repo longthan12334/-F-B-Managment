@@ -300,28 +300,23 @@ async function orderHistory(session) {
  * Tính lại trạng thái tổng hợp của một yêu cầu từ trạng thái các dòng món.
  * Gọi khi nhận sự kiện ORDER_ITEM_CONFIRMED / ORDER_ITEM_REJECTED.
  */
-async function syncRequestStatus(requestId, reviewer = {}, { silent = false } = {}) {
+async function syncRequestStatus(requestId, reviewer = {}) {
   const items = await ordering.itemsOfGuestRequest(requestId);
   if (!items.length) return null;
 
   const hasPending = items.some((i) => i.status === 'pending_confirm');
   const confirmed = items.filter((i) => ordering.BILLABLE_ITEM_STATUSES.includes(i.status));
   const rejected = items.filter((i) => i.status === 'rejected');
-  const cancelled = items.filter((i) => i.status === 'cancelled');
 
   let status = 'pending';
   if (!hasPending) {
     if (confirmed.length && rejected.length) status = 'partially_confirmed';
     else if (rejected.length && !confirmed.length) status = 'rejected';
     else if (confirmed.length) status = 'confirmed';
-    // Mọi món bị huỷ theo đơn (dọn bàn / huỷ đơn khi chưa duyệt) — T12-M1.
-    // Trước đây rơi vào 'pending', yêu cầu nằm mãi trong hàng đợi.
-    else if (cancelled.length) status = 'cancelled';
   }
 
   const confirmedAmount = confirmed.reduce((s, i) => s + toAmount(i.total_price), 0);
-  const rejectReason = rejected.find((i) => i.reject_reason)?.reject_reason
-    || (status === 'cancelled' ? cancelled.find((i) => i.reject_reason)?.reject_reason || 'Đơn đã bị huỷ' : null);
+  const rejectReason = rejected.find((i) => i.reject_reason)?.reject_reason || null;
 
   const updated = await repo.setRequestStatus(requestId, {
     status,
@@ -331,7 +326,7 @@ async function syncRequestStatus(requestId, reviewer = {}, { silent = false } = 
     reject_reason: rejectReason,
   });
 
-  if (updated && status !== 'pending' && !silent) {
+  if (updated && status !== 'pending') {
     bus.publish(EVENTS.GUEST_REQUEST_REVIEWED, {
       request_id: requestId,
       guest_session_id: updated.guest_session_id,
@@ -350,10 +345,7 @@ async function syncRequestStatus(requestId, reviewer = {}, { silent = false } = 
 // ─── Góc nhìn cho nhân viên ─────────────────────────────────────────────────
 async function listPendingRequests(filters) {
   const rows = await repo.listPendingRequests(filters);
-  // Chỉ giữ lượt còn món chờ duyệt trong một đơn ĐANG MỞ (T12-M1): lượt của
-  // đơn đã huỷ / đã thanh toán không còn gì để duyệt, hiện ra chỉ là "yêu cầu ma".
-  const live = new Set(await ordering.openPendingGuestRequestIds(rows.map((r) => r.id)));
-  return rows.filter((r) => live.has(r.id)).map((r) => ({
+  return rows.map((r) => ({
     ...toGuestRequestView(r),
     guest_name: r.guest_name,
     guest_session_id: r.guest_session_id,
@@ -368,28 +360,9 @@ async function listRequestsForTable(tableId) {
   return rows.map((r) => ({ ...toGuestRequestView(r), guest_name: r.guest_name }));
 }
 
-/**
- * Đối soát lúc khởi động (T12-M1): lượt gọi món còn ghi 'pending' nhưng không
- * còn món nào chờ duyệt trong đơn đang mở — dữ liệu từ trước bản sửa, hoặc sự
- * kiện huỷ đơn bị mất khi server tắt giữa chừng — được cập nhật lại trạng thái
- * theo dòng món. Chạy im lặng (không phát sự kiện, không ghi nhật ký từng dòng).
- */
-async function reconcilePendingRequests() {
-  const rows = await repo.listPendingRequests();
-  if (!rows.length) return 0;
-  const live = new Set(await ordering.openPendingGuestRequestIds(rows.map((r) => r.id)));
-  let fixed = 0;
-  for (const r of rows) {
-    if (live.has(r.id)) continue;
-    const updated = await syncRequestStatus(r.id, {}, { silent: true });
-    if (updated && updated.status !== 'pending') fixed++;
-  }
-  return fixed;
-}
-
 module.exports = {
   STATUS_LABELS,
   menuForGuest, submitOrder, orderHistory,
-  syncRequestStatus, listPendingRequests, listRequestsForTable, reconcilePendingRequests,
+  syncRequestStatus, listPendingRequests, listRequestsForTable,
   toGuestRequestView, normalizeLines,
 };

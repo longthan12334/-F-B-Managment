@@ -103,7 +103,7 @@ async function _doRefresh() {
 }
 
 async function request(path, opts = {}) {
-  const { method = 'GET', body, query, headers, isForm, full = false, _retry = false } = opts;
+  const { method = 'GET', body, query, headers, isForm, _retry = false } = opts;
 
   let url = API_BASE + path;
   if (query) {
@@ -146,30 +146,7 @@ async function request(path, opts = {}) {
     if (err.status === 401) tokenStore.clear();
     throw err;
   }
-  // full: trả cả meta (phân trang) thay vì chỉ data
-  return full ? { data: json.data, meta: json.meta || null } : json.data;
-}
-
-/** Một trang danh sách: { items, meta: { total, page, limit, pages } } (T12-H8). */
-async function requestPage(path, query) {
-  const { data, meta } = await request(path, { query, full: true });
-  return { items: data || [], meta: meta || { total: (data || []).length, page: 1, limit: (data || []).length, pages: 1 } };
-}
-
-/**
- * Đọc HẾT các trang của một danh sách — cho màn vận hành (đơn đang mở, hoá đơn
- * hôm nay, đặt bàn trong ngày) vốn không được thiếu dòng nào (T12-H8).
- */
-async function requestAll(path, query = {}, pageSize = 200) {
-  const seen = new Map();
-  let page = 1; let pages = 1;
-  do {
-    const { items, meta } = await requestPage(path, { ...query, page, limit: pageSize });
-    items.forEach((x) => seen.set(x.id ?? `${page}:${seen.size}`, x));
-    pages = meta.pages || 1;
-    page += 1;
-  } while (page <= pages);
-  return [...seen.values()];
+  return json.data;
 }
 
 export const Api = {
@@ -218,8 +195,7 @@ export const Api = {
   clearTable:    (id, r)   => request('/orders/clear-table/' + id,  { method: 'POST', body: r ? { reason: r } : {} }),
 
   // ─── Orders ──────────────────────────────────────────────────────────
-  // Đủ mọi trang: màn thu ngân không được thiếu đơn đang mở nào (T12-H8)
-  listOrders:           (q) => requestAll('/orders', q),
+  listOrders:           (q) => request('/orders', { query: q }),
   createOrder:          (d) => request('/orders', { method: 'POST', body: d }),
   getOrder:             (id) => request('/orders/' + id),
   getOpenOrderForTable: (id) => request('/orders/by-table/' + id),
@@ -279,7 +255,7 @@ export const Api = {
   loyaltyAdjust:   (id, d)   => request('/loyalty/members/' + id + '/adjust', { method: 'POST', body: d }),
 
   // ─── Đặt bàn (nhân viên) ──────────────────────────────────────────────
-  listReservations:    (q)      => requestAll('/reservations', q),
+  listReservations:    (q)      => request('/reservations', { query: q }),
   upcomingReservations:(h)      => request('/reservations/upcoming', { query: { hours: h } }),
   createReservation:   (d)      => request('/reservations', { method: 'POST', body: d }),
   updateReservation:   (id, d)  => request('/reservations/' + id, { method: 'PUT', body: d }),
@@ -300,9 +276,7 @@ export const Api = {
   invMenuAvailability: ()    => request('/inventory/menu-availability'),
 
   // ─── Invoices ────────────────────────────────────────────────────────
-  listInvoices: (q)  => requestAll('/invoices', q),
-  // Một trang + meta cho màn quản trị có nút chuyển trang (T12-H8)
-  listInvoicesPage: (q) => requestPage('/invoices', q),
+  listInvoices: (q)  => request('/invoices', { query: q }),
   getInvoice:   (id) => request('/invoices/' + id),
 
   // ─── Stats ───────────────────────────────────────────────────────────
@@ -311,7 +285,6 @@ export const Api = {
 
   // ─── Logs (admin) ────────────────────────────────────────────────────
   listLogs: (q) => request('/logs', { query: q }),
-  listLogsPage: (q) => requestPage('/logs', q),
 
   // ─── Vận hành ────────────────────────────────────────────────────────
   health:       () => request('/health'),
