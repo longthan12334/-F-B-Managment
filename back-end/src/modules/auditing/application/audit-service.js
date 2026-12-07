@@ -36,7 +36,11 @@ const MAP = {
     (p) => ({ table: p.table_code, total: toAmount(p.total_amount), source: p.source })],
   [EVENTS.ORDER_ITEMS_ADDED]: ['ADD_ORDER_ITEMS', 'ORDER',
     (p) => ({ table: p.table_code, added: p.added, total: toAmount(p.total_amount) })],
-  [EVENTS.ORDER_UPDATED]:   ['UPDATE_ORDER', 'ORDER', (p) => ({ change: p.change, table: p.table_code })],
+  // Huỷ/xoá món phải để lại dấu vết: món nào, bao nhiêu tiền, lý do (T12-H4)
+  [EVENTS.ORDER_UPDATED]:   ['UPDATE_ORDER', 'ORDER', (p) => ({
+    change: p.change, table: p.table_code, item: p.item_name,
+    previous_status: p.previous_status, amount: p.amount, reason: p.reason,
+  })],
   [EVENTS.ORDER_CANCELLED]: ['CANCEL_ORDER', 'ORDER', (p) => ({ table: p.table_code, reason: p.reason })],
   [EVENTS.ORDER_COMPLETED]: ['COMPLETE_ORDER', 'ORDER', (p) => ({ table: p.table_code })],
   [EVENTS.ORDER_MOVED]:     ['MOVE_ORDER', 'ORDER',

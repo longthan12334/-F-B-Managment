@@ -6,13 +6,11 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Search, ArrowLeft, Plus, Minus, Send, ShoppingCart } from 'lucide-react';
 import { Api, fmt } from '../api/client';
 import { useToast } from '../components/Toast';
-import { useAuth } from '../auth/AuthContext';
 
 export default function WaiterMenu() {
   const { code } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { user } = useAuth();
 
   const [table, setTable] = useState(null);
   const [items, setItems] = useState([]);
@@ -79,7 +77,7 @@ export default function WaiterMenu() {
         await Api.createOrder({
           table_id: table.id,
           table_code: table.code,
-          waiter_name: user?.full_name || user?.username || 'Waiter',
+          // Không gửi waiter_name: server ghi tên theo tài khoản đăng nhập (T12-H3)
           items: apiItems,
         });
       }

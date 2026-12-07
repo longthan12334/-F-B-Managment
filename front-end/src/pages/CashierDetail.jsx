@@ -1,6 +1,6 @@
 // =============================================================================
 //  CashierDetail — chi tiết bàn cho thu ngân
-//  - Xem order đang mở, sửa số lượng, xoá món
+//  - Xem order đang mở, sửa số lượng/xoá món chưa vào bếp, huỷ món đã nấu/đã ra (kèm lý do)
 //  - Thanh toán: chọn phương thức + nhập tiền + xác nhận
 //  - Realtime: cập nhật khi waiter thêm món
 // =============================================================================
@@ -25,7 +25,10 @@ const ITEM_STATUS = {
   cancelled:       { label: 'Đã huỷ',       cls: 'bg-slate-100 text-slate-600' },
 };
 const BILLABLE = ['confirmed', 'cooking', 'served'];
-const LOCKED = ['rejected', 'cancelled']; // server không cho sửa các món này
+// Server chỉ cho sửa/xoá món CHƯA vào bếp; món đang nấu/đã ra thì "Huỷ món" kèm lý do (T12-H4)
+const EDITABLE = ['pending_confirm', 'confirmed'];
+const CANCELLABLE = ['cooking', 'served'];
+const QUICK_REASONS = ['Khách đổi món', 'Món lỗi / không đạt', 'Nhập nhầm', 'Hết nguyên liệu'];
 
 const PAY_METHODS = [
   { key: 'cash',     label: 'Tiền mặt',     icon: Banknote },
@@ -47,6 +50,7 @@ export default function CashierDetail() {
   // vào lần tải lại của trang (đơn đóng → preview null) nên hoá đơn vẫn hiện.
   const [checkout, setCheckout] = useState(null);
   const showCheckout = Boolean(checkout);
+  const [cancelling, setCancelling] = useState(null); // món đang mở hộp "Huỷ món"
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -178,14 +182,26 @@ export default function CashierDetail() {
                     <span className={billable ? 'text-primary font-bold' : 'line-through'}>{fmt(it.total_price)}</span>
                     {!billable && <span className="ml-1">(không tính tiền)</span>}
                   </div>
+                  {it.status === 'cancelled' && it.reject_reason && (
+                    <div className="text-xs text-muted mt-0.5 truncate">Lý do huỷ: {it.reject_reason}</div>
+                  )}
                 </div>
-                {!LOCKED.includes(it.status) && (
+                {EDITABLE.includes(it.status) && (
                 <div className="flex items-center gap-1">
                   <IconBtn onClick={() => dec(it)} aria="Giảm"><Minus className="w-4 h-4" /></IconBtn>
                   <span className="w-7 text-center font-bold">{it.quantity}</span>
                   <IconBtn onClick={() => inc(it)} aria="Tăng" primary><Plus className="w-4 h-4" /></IconBtn>
                   <IconBtn onClick={() => del(it)} aria="Xoá" danger><Trash2 className="w-4 h-4" /></IconBtn>
                 </div>
+                )}
+                {CANCELLABLE.includes(it.status) && (
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 text-center font-bold">{it.quantity}</span>
+                    <button onClick={() => setCancelling(it)}
+                      className="px-3 h-8 rounded-full text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100">
+                      Huỷ món
+                    </button>
+                  </div>
                 )}
               </div>
               );
@@ -233,6 +249,85 @@ export default function CashierDetail() {
           onDone={() => { setCheckout(null); navigate('/cashier/tables'); }}
         />
       )}
+
+      {cancelling && order && (
+        <CancelItemDialog
+          order={order} item={cancelling}
+          onClose={() => setCancelling(null)}
+          onDone={() => { setCancelling(null); load(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Huỷ món đã nấu/đã ra. Bắt buộc lý do (server từ chối nếu dưới 3 ký tự); món
+ * không bị xoá mà chuyển sang "Đã huỷ", lưu lý do và người huỷ để đối soát.
+ */
+function CancelItemDialog({ order, item, onClose, onDone }) {
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const valid = reason.trim().length >= 3;
+
+  const submit = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+    try {
+      await Api.cancelOrderItem(order.id, item.id, reason.trim());
+      toast.ok('Đã huỷ món', `${item.item_name} × ${item.quantity}`);
+      onDone();
+    } catch (e) {
+      toast.err('Không huỷ được món', e.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={busy ? undefined : onClose}>
+      <div className="bg-white w-full sm:max-w-md sm:rounded-2xl rounded-t-2xl shadow-xl"
+        onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="cancel-item-title">
+        <div className="border-b border-border-soft px-4 py-3 flex items-start justify-between">
+          <div>
+            <h2 id="cancel-item-title" className="font-bold">Huỷ món "{item.item_name}"</h2>
+            <p className="text-xs text-muted mt-0.5">
+              {item.quantity} × {fmt(item.price)} — trừ {fmt(item.total_price)} khỏi đơn
+            </p>
+          </div>
+          <button onClick={onClose} disabled={busy} aria-label="Đóng"
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-4">
+          <label htmlFor="cancel-item-reason" className="text-sm font-semibold">Lý do huỷ</label>
+          <div className="flex flex-wrap gap-2 mt-2">
+            {QUICK_REASONS.map((r) => (
+              <button key={r} type="button" onClick={() => setReason(r)}
+                className={'px-3 py-1 rounded-full text-xs border ' +
+                  (reason === r ? 'border-primary bg-primary/10 text-primary' : 'border-border-soft text-on-surface-variant')}>
+                {r}
+              </button>
+            ))}
+          </div>
+          <textarea id="cancel-item-reason" value={reason} maxLength={255} rows={3} autoFocus
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Ghi rõ lý do (tối thiểu 3 ký tự)"
+            className="mt-3 w-full rounded-lg border border-border-soft px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40" />
+          <p className="text-xs text-muted mt-1">Món được giữ lại trong đơn với trạng thái "Đã huỷ" và không tính tiền.</p>
+        </div>
+        <div className="px-4 pb-4 flex gap-2">
+          <button onClick={onClose} disabled={busy} className="flex-1 h-11 rounded-xl bg-surface-container font-semibold">
+            Quay lại
+          </button>
+          <button onClick={submit} disabled={!valid || busy}
+            className="flex-1 h-11 rounded-xl bg-red-600 text-white font-semibold disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />} Huỷ món
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

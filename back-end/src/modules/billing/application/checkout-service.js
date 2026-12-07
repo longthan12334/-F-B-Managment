@@ -127,11 +127,12 @@ async function checkout(orderId, input, cashier) {
       });
     }
 
-    // 3b) Tính tiền (hàm thuần tuý trong domain)
+    // 3b) Tính tiền (hàm thuần tuý trong domain). Thuế suất LUÔN lấy từ cấu
+    //     hình — không nhận từ request, nếu không ai cũng lập được hoá đơn VAT 0% (T12-H3).
     const totals = domain.computeTotals({
       subtotal,
       discount: (Number(input.discount) || 0) + redeemed.discount,
-      vatRate: input.vat_rate !== undefined ? input.vat_rate : config.business.defaultVatRate,
+      vatRate: config.business.defaultVatRate,
       paidAmount: input.paid_amount,
     });
 
@@ -141,7 +142,8 @@ async function checkout(orderId, input, cashier) {
       table_code: order.table_code,
       waiter_name: order.waiter_name,
       cashier_id: cashier?.id || null,
-      cashier_name: String(input.cashier_name || cashier?.full_name || 'Thu ngân').trim(),
+      // Người thu tiền = tài khoản đang đăng nhập (hoặc người tạo giao dịch online), không lấy từ request (T12-H3)
+      cashier_name: String(cashier?.full_name || cashier?.username || 'Thu ngân').trim(),
       discount_note: [input.discount_note, redeemed.points ? `Đổi ${redeemed.points} điểm thành viên` : null]
         .filter(Boolean).join(' · ') || null,
       payment_method: input.payment_method || 'cash',

@@ -4,13 +4,11 @@ import { View, Text, FlatList, TouchableOpacity, StyleSheet, TextInput, Activity
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Api } from '../api';
-import { useAuth } from '../AuthContext';
 import { colors, fmt } from '../theme';
 import { toast } from '../components/Notify';
 
 export default function MenuScreen({ route, navigation }) {
   const table = route.params?.table;
-  const { user } = useAuth();
   const [items, setItems] = useState([]);
   const [cats, setCats] = useState([]);
   const [cat, setCat] = useState('all');
@@ -70,7 +68,7 @@ export default function MenuScreen({ route, navigation }) {
         await Api.createOrder({
           table_id: table.id,
           table_code: table.code,
-          waiter_name: user?.full_name || user?.username || 'Waiter',
+          // Không gửi waiter_name: server ghi tên theo tài khoản đăng nhập (T12-H3)
           items: apiItems,
         });
       }

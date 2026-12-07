@@ -185,7 +185,10 @@ export const Api = {
   addOrderItems:        (id, items) => request('/orders/' + id + '/items', { method: 'POST', body: { items } }),
   updateOrderItem:      (oId, iId, p) => request('/orders/' + oId + '/items/' + iId, { method: 'PUT',    body: p }),
   removeOrderItem:      (oId, iId)    => request('/orders/' + oId + '/items/' + iId, { method: 'DELETE' }),
-  cancelOrder:          (id) => request('/orders/' + id, { method: 'DELETE' }),
+  // Huỷ món đã nấu/đã ra (admin/thu ngân, bắt buộc lý do) — T12-H4
+  cancelOrderItem:      (oId, iId, reason) => request('/orders/' + oId + '/items/' + iId + '/cancel', { method: 'POST', body: { reason } }),
+  // Huỷ cả đơn (admin/thu ngân); đơn đã có món tính tiền phải có lý do — T12-C2
+  cancelOrder:          (id, reason) => request('/orders/' + id, { method: 'DELETE', body: reason ? { reason } : {} }),
   moveOrder:            (id, to) => request('/orders/' + id + '/move', { method: 'POST', body: { to_table_id: to } }),
 
   // ─── Món khách gọi qua QR chờ duyệt ──────────────────────────────────

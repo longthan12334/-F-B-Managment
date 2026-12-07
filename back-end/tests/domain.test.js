@@ -94,6 +94,53 @@ test('order: giỏ món sai định dạng bị chặn ngay ở domain', () => {
   assert.doesNotThrow(() => order.assertValidBasket([{ menu_item_id: 'a', quantity: 2 }]));
 });
 
+test('order: món ngoài thực đơn phải có giá > 0 (T12-H4)', () => {
+  assert.throws(() => order.assertValidBasket([{ item_name: 'Món lạ', quantity: 1, price: 0 }]), AppError);
+  assert.throws(() => order.assertValidBasket([{ item_name: 'Món lạ', quantity: 1 }]), AppError, 'thiếu giá');
+  assert.throws(() => order.assertValidBasket([{ item_name: 'Món lạ', quantity: 1, price: -5000 }]), AppError);
+  assert.doesNotThrow(() => order.assertValidBasket([{ item_name: 'Món lạ', quantity: 1, price: 25000 }]));
+});
+
+test('order: chỉ sửa/xoá được món CHƯA vào bếp (T12-H4)', () => {
+  for (const status of ['pending_confirm', 'confirmed']) {
+    assert.doesNotThrow(() => order.assertItemEditable({ status }, 'xoá'), status);
+  }
+  for (const status of ['cooking', 'served', 'rejected', 'cancelled']) {
+    assert.throws(() => order.assertItemEditable({ status }, 'xoá'), (e) => e.status === 409, status);
+  }
+  assert.throws(() => order.assertItemEditable(null), (e) => e.status === 404);
+  // Món đã ra: thông báo chỉ cách xử lý đúng
+  assert.throws(() => order.assertItemEditable({ status: 'served' }, 'xoá'), /Huỷ món/);
+});
+
+test('order: huỷ món đang tính tiền phải có lý do (T12-H4)', () => {
+  for (const status of ['confirmed', 'cooking', 'served']) {
+    assert.doesNotThrow(() => order.assertItemCancellable({ status }, 'Khách đổi ý'), status);
+    assert.throws(() => order.assertItemCancellable({ status }, ''), (e) => e.status === 422, status);
+    assert.throws(() => order.assertItemCancellable({ status }, '  a '), (e) => e.status === 422, 'lý do quá ngắn');
+  }
+  for (const status of ['pending_confirm', 'rejected', 'cancelled']) {
+    assert.throws(() => order.assertItemCancellable({ status }, 'Khách đổi ý'), (e) => e.status === 409, status);
+  }
+});
+
+test('order: không tự chuyển đơn sang "completed"/"cancelled" bằng tay (T12-C2)', () => {
+  assert.doesNotThrow(() => order.assertManualStatusChange('pending', 'serving'));
+  assert.throws(() => order.assertManualStatusChange('serving', 'completed'), /lập hoá đơn/);
+  assert.throws(() => order.assertManualStatusChange('pending', 'completed'), (e) => e.status === 409);
+  assert.throws(() => order.assertManualStatusChange('serving', 'cancelled'), /Huỷ đơn/);
+  assert.throws(() => order.assertManualStatusChange('completed', 'serving'), (e) => e.status === 409);
+});
+
+test('order: huỷ đơn đã có món tính tiền phải có lý do (T12-C2)', () => {
+  const billable = [{ status: 'served' }, { status: 'rejected' }];
+  assert.throws(() => order.assertCancelReason(billable, ''), (e) => e.status === 422);
+  assert.doesNotThrow(() => order.assertCancelReason(billable, 'Khách bỏ về'));
+  // Đơn rỗng hoặc chỉ có món chờ duyệt/bị từ chối: huỷ không cần lý do
+  assert.doesNotThrow(() => order.assertCancelReason([], undefined));
+  assert.doesNotThrow(() => order.assertCancelReason([{ status: 'pending_confirm' }, { status: 'rejected' }], ''));
+});
+
 // ─── Tính tiền hoá đơn ──────────────────────────────────────────────────────
 test('invoice: công thức tính tiền đầy đủ', () => {
   const t = invoice.computeTotals({ subtotal: 500_000, discount: 50_000, vatRate: 8, paidAmount: 600_000 });
@@ -198,6 +245,17 @@ test('roles: ma trận quyền đúng với từng vai trò', () => {
   assert.equal(roles.can('cashier', 'invoice.checkout'), true);
   assert.equal(roles.can('waiter', 'invoice.checkout'), false);
   assert.equal(roles.can('waiter', 'order.confirm_guest'), true, 'phục vụ duyệt được món khách gọi');
+});
+
+test('roles: phục vụ không huỷ được đơn hay món đã tính tiền (T12-C2, T12-H4)', () => {
+  assert.equal(roles.can('waiter', 'order.modify'), true, 'phục vụ vẫn thêm/sửa món chưa nấu');
+  assert.equal(roles.can('waiter', 'order.cancel'), false);
+  assert.equal(roles.can('waiter', 'order.item.cancel'), false);
+  for (const r of ['admin', 'cashier']) {
+    assert.equal(roles.can(r, 'order.cancel'), true, r);
+    assert.equal(roles.can(r, 'order.item.cancel'), true, r);
+  }
+  assert.equal(roles.can('kitchen', 'order.cancel'), false);
 });
 
 test('roles: hành động chưa khai báo thì mặc định TỪ CHỐI', () => {

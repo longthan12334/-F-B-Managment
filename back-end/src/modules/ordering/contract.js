@@ -45,8 +45,8 @@ module.exports = {
     return closed;
   },
 
-  /** Đóng đơn ngoài transaction (dùng cho kịch bản không cần nguyên tử). */
-  completeOrder: (orderId, actor) => service.updateStatus(orderId, domain.ORDER_STATUS.COMPLETED, actor),
+  // (Đã bỏ completeOrder: đóng đơn ngoài transaction hoá đơn là đường tắt để đơn
+  //  "hoàn tất" mà không có hoá đơn — T12-C2. Chỉ dùng closeOrderWithin ở trên.)
 
   /** Dòng món của một đơn — billing dùng để sao chép sang hoá đơn. */
   getOrderItems: (orderId, client) => repo.getItems(orderId, client),
