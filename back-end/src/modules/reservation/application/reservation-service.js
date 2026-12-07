@@ -161,15 +161,14 @@ async function cancelPublic(code, phone, reason) {
   return domain.toPublicView(updated);
 }
 
-async function list(filters, { limit, offset } = {}) {
+async function list(filters) {
   const f = { ...filters };
   if (filters.date) {
     const start = domain.vnDateTime(filters.date, 0, 0);
     f.from = start;
     f.to = new Date(start.getTime() + 24 * 3600 * 1000);
   }
-  const { rows, total } = await repo.listPage(f, { limit, offset });
-  return { items: rows.map(domain.toView), total };
+  return (await repo.list(f)).map(domain.toView);
 }
 
 /** Lượt đặt sắp tới trong `hours` giờ — sơ đồ bàn hiển thị biểu tượng "đã đặt". */

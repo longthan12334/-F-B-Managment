@@ -58,7 +58,7 @@ async function start() {
   const identity = registry.contractOf('identity');
   const guestAccess = registry.contractOf('guest-access');
   realtime.init(httpServer, {
-    verifyStaffToken: identity.verifySocketToken,   // chữ ký JWT + tài khoản còn hoạt động (T12-H10)
+    verifyStaffToken: identity.verifyAccessToken,
     verifyGuestToken: guestAccess.verifyTokenForSocket,
   });
 

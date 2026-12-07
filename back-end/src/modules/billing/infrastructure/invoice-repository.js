@@ -53,8 +53,7 @@ class InvoiceRepository {
     return db.query('SELECT * FROM invoice_items WHERE invoice_id = $1 ORDER BY id', [invoiceId]);
   }
 
-  /** Điều kiện lọc danh sách hoá đơn, dùng chung cho mọi kiểu đọc. */
-  _listWhere({ table_code, cashier_name, cashier_id, payment_method, from, to } = {}) {
+  async findAll({ table_code, cashier_name, cashier_id, payment_method, from, to, limit = 500 } = {}) {
     const conds = [];
     const params = [];
     if (table_code)     { params.push(table_code);         conds.push(`table_code = $${params.length}`); }
@@ -63,30 +62,12 @@ class InvoiceRepository {
     if (payment_method) { params.push(payment_method);     conds.push(`payment_method = $${params.length}`); }
     if (from)           { params.push(from);               conds.push(`created_at >= $${params.length}`); }
     if (to)             { params.push(to);                 conds.push(`created_at <= $${params.length}`); }
-    return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params };
-  }
-
-  async findAll({ limit = 500, ...filters } = {}) {
-    const { where, params } = this._listWhere(filters);
     params.push(Math.min(Number(limit) || 500, 2000));
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     return db.query(
       `SELECT * FROM invoices ${where} ORDER BY created_at DESC LIMIT $${params.length}`,
       params
     );
-  }
-
-  /** Một trang hoá đơn + tổng số khớp bộ lọc, không có trần ẩn (T12-H8). */
-  async findPage(filters = {}, { limit = 50, offset = 0 } = {}) {
-    const { where, params } = this._listWhere(filters);
-    const [rows, count] = await Promise.all([
-      db.query(
-        `SELECT * FROM invoices ${where} ORDER BY created_at DESC, id DESC
-         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-        [...params, limit, offset]
-      ),
-      db.queryOne(`SELECT COUNT(*)::int AS n FROM invoices ${where}`, params),
-    ]);
-    return { rows, total: count?.n || 0 };
   }
 
   /** Nạp dòng món cho nhiều hoá đơn trong MỘT truy vấn (tránh N+1 query). */

@@ -31,18 +31,6 @@ function paged(res, { items, total, page, limit, message = '' }) {
   });
 }
 
-/**
- * Đọc ?page=&limit= cho danh sách phân trang ở SQL (T12-H8).
- * Danh sách lớn dần theo thời gian (đơn, hoá đơn, nhật ký…) luôn phân trang:
- * client cần nhiều hơn một trang thì đọc meta.pages rồi xin tiếp, không có
- * trần ẩn nào cắt bớt bản ghi.
- */
-function pageQuery(query = {}, { defaultLimit = 50, maxLimit = 200 } = {}) {
-  const page = Math.max(1, parseInt(query.page, 10) || 1);
-  const limit = Math.max(1, Math.min(maxLimit, parseInt(query.limit, 10) || defaultLimit));
-  return { page, limit, offset: (page - 1) * limit };
-}
-
 /** Phân trang trên mảng có sẵn (dataset nhỏ, đã nằm trong bộ nhớ). */
 function paginateArray(arr, { page = 1, limit = 50, max = 200 } = {}) {
   const all = Array.isArray(arr) ? arr : [];
@@ -56,16 +44,4 @@ function paginateArray(arr, { page = 1, limit = 50, max = 200 } = {}) {
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 
-/**
- * Danh mục nhỏ (thực đơn, nhân viên): không gửi page/limit → trả HẾT, để màn
- * gọi món không bao giờ thiếu món thứ 51 (T12-H8). Có page/limit → phân trang.
- */
-function paginateOrAll(arr, query = {}) {
-  const all = Array.isArray(arr) ? arr : [];
-  if (query.page === undefined && query.limit === undefined) {
-    return { items: all, total: all.length, page: 1, limit: Math.max(1, all.length) };
-  }
-  return paginateArray(all, query);
-}
-
-module.exports = { ok, created, noContent, paged, pageQuery, paginateArray, paginateOrAll, asyncHandler };
+module.exports = { ok, created, noContent, paged, paginateArray, asyncHandler };

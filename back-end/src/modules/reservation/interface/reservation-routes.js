@@ -9,7 +9,7 @@ const express = require('express');
 const service = require('../application/reservation-service');
 const identity = require('../../identity/contract');
 const { publicLimiter } = require('../../../platform/http/rate-limit');
-const { ok, created, paged, pageQuery, asyncHandler } = require('../../../shared/http');
+const { ok, created, asyncHandler } = require('../../../shared/http');
 const { validateBody, validateParams } = require('../../../shared/validation');
 const { STATUS } = require('../domain/reservation');
 
@@ -47,10 +47,8 @@ router.use('/public', pub);
 
 // ═════════════════════════════ NHÂN VIÊN ═════════════════════════════════════
 router.get('/', auth, identity.requirePermission('reservation.read'), asyncHandler(async (req, res) => {
-  const { page, limit, offset } = pageQuery(req.query, { defaultLimit: 200 });
-  const { items, total } = await service.list(
-    { date: req.query.date, status: req.query.status, q: req.query.q }, { limit, offset });
-  return paged(res, { items, total, page, limit });
+  const items = await service.list({ date: req.query.date, status: req.query.status, q: req.query.q });
+  return ok(res, items, { meta: { total: items.length } });
 }));
 
 router.get('/upcoming', auth, identity.requirePermission('reservation.read'), asyncHandler(async (req, res) =>

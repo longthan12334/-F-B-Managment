@@ -17,7 +17,7 @@ module.exports = {
   description: 'Báo cáo doanh thu theo giờ/ngày, món bán chạy, tỷ trọng phương thức thanh toán.',
 
   dependsOn: ['identity', 'billing'],
-  owns: ['analytics_revenue_hourly', 'analytics_item_sales', 'analytics_applied_invoices'],
+  owns: ['analytics_revenue_hourly', 'analytics_item_sales'],
 
   routers: [{ path: '/api/stats', router: statRoutes }],
 

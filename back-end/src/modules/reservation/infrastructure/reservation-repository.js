@@ -60,7 +60,7 @@ class ReservationRepository {
     return row?.n || 0;
   }
 
-  _listWhere({ from, to, status, phone, q } = {}) {
+  async list({ from, to, status, phone, q } = {}) {
     const conds = []; const params = [];
     if (from) { params.push(from); conds.push(`reserved_at >= $${params.length}`); }
     if (to) { params.push(to); conds.push(`reserved_at < $${params.length}`); }
@@ -73,27 +73,11 @@ class ReservationRepository {
       params.push(`%${String(q).toLowerCase()}%`);
       conds.push(`(lower(customer_name) LIKE $${params.length} OR phone LIKE $${params.length} OR lower(code) LIKE $${params.length})`);
     }
-    return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params };
-  }
-
-  /** Mọi lượt khớp bộ lọc — dùng nội bộ với khoảng thời gian hẹp (vd. vài giờ tới). */
-  async list(filters = {}) {
-    const { where, params } = this._listWhere(filters);
-    return db.query(`SELECT * FROM reservations ${where} ORDER BY reserved_at ASC, id`, params);
-  }
-
-  /** Một trang + tổng số cho màn nhân viên (T12-H8: trước đây trần 500 dòng). */
-  async listPage(filters = {}, { limit = 50, offset = 0 } = {}) {
-    const { where, params } = this._listWhere(filters);
-    const [rows, count] = await Promise.all([
-      db.query(
-        `SELECT * FROM reservations ${where} ORDER BY reserved_at ASC, id
-         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-        [...params, limit, offset]
-      ),
-      db.queryOne(`SELECT COUNT(*)::int AS n FROM reservations ${where}`, params),
-    ]);
-    return { rows, total: count?.n || 0 };
+    return db.query(
+      `SELECT * FROM reservations ${conds.length ? `WHERE ${conds.join(' AND ')}` : ''}
+       ORDER BY reserved_at ASC LIMIT 500`,
+      params
+    );
   }
 
   async update(id, fields, client = null) {

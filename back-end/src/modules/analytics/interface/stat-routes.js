@@ -5,7 +5,7 @@ const express = require('express');
 const service = require('../application/analytics-service');
 const identity = require('../../identity/contract');
 const { ok, asyncHandler } = require('../../../shared/http');
-const { validateQuery, validateBody } = require('../../../shared/validation');
+const { validateQuery } = require('../../../shared/validation');
 
 const router = express.Router();
 
@@ -24,14 +24,9 @@ router.get('/daily',
   asyncHandler(async (req, res) => ok(res, await service.daily(req.query)))
 );
 
-/**
- * Dựng lại hình chiếu báo cáo (chỉ quản trị viên).
- * Body tuỳ chọn { since }: dựng lại từ đầu ngày chứa mốc đó; sai định dạng → 422
- * (trước đây lọt xuống SQL thành 500 — T12-H9). Đang có lượt khác chạy → 409.
- */
+/** Dựng lại hình chiếu báo cáo (chỉ quản trị viên). */
 router.post('/rebuild',
   identity.requireRole('admin'),
-  validateBody({ since: { type: 'iso-date' } }),
   asyncHandler(async (req, res) =>
     ok(res, await service.rebuild({ since: req.body?.since }), { message: 'Đã dựng lại dữ liệu báo cáo' })
   )

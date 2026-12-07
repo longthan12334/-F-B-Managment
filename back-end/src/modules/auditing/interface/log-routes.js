@@ -4,20 +4,21 @@
 const express = require('express');
 const service = require('../application/audit-service');
 const identity = require('../../identity/contract');
-const { ok, paged, pageQuery, asyncHandler } = require('../../../shared/http');
+const { ok, paged, paginateArray, asyncHandler } = require('../../../shared/http');
 
 const router = express.Router();
 
 router.use(identity.requireAuth, identity.requirePermission('log.read'));
 
 router.get('/', asyncHandler(async (req, res) => {
-  const { page, limit, offset } = pageQuery(req.query, { maxLimit: 500 });
-  const { rows, total } = await service.list({
+  const rows = await service.list({
     from: req.query.from, to: req.query.to,
     action: req.query.action, module: req.query.module,
     entity: req.query.entity, user_name: req.query.user_name,
-  }, { limit, offset });
-  return paged(res, { items: rows, total, page, limit, message: `Nhật ký hoạt động (${total})` });
+    limit: 1000,
+  });
+  const r = paginateArray(rows, { page: req.query.page, limit: req.query.limit, max: 500 });
+  return paged(res, { ...r, message: `Nhật ký hoạt động (${r.total})` });
 }));
 
 /** Dòng thời gian đầy đủ của một thực thể — hữu ích khi điều tra khiếu nại. */

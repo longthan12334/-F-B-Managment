@@ -4,7 +4,7 @@
 const express = require('express');
 const service = require('../application/checkout-service');
 const identity = require('../../identity/contract');
-const { ok, created, paged, pageQuery, asyncHandler } = require('../../../shared/http');
+const { ok, created, paged, paginateArray, asyncHandler } = require('../../../shared/http');
 const { validateBody, validateParams } = require('../../../shared/validation');
 const { CHECKOUT_FIELD_SCHEMA, pickCheckoutInput } = require('./checkout-input');
 
@@ -49,16 +49,16 @@ router.post('/',
 );
 
 router.get('/', identity.requirePermission('invoice.read'), asyncHandler(async (req, res) => {
-  const { page, limit, offset } = pageQuery(req.query);
-  const { items, total } = await service.listInvoicesPage({
+  const all = await service.listInvoices({
     table_code: req.query.table_code,
     cashier_name: req.query.cashier_name,
     cashier_id: req.query.cashier_id,
     payment_method: req.query.payment_method,
     from: req.query.from,
     to: req.query.to,
-  }, { limit, offset });
-  return paged(res, { items, total, page, limit, message: `Danh sách hoá đơn (${total})` });
+  });
+  const r = paginateArray(all, req.query);
+  return paged(res, { ...r, message: `Danh sách hoá đơn (${r.total})` });
 }));
 
 router.get('/:id', identity.requirePermission('invoice.read'), idParam, asyncHandler(async (req, res) =>

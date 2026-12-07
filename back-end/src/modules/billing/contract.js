@@ -24,12 +24,6 @@ module.exports = {
   listInvoices: service.listInvoices,
 
   /**
-   * Một trang hoá đơn (kèm dòng món) + tổng số, mới nhất trước. analytics đi
-   * hết các trang khi dựng lại báo cáo — không có trần số hoá đơn (T12-H9).
-   */
-  listInvoicesPage: service.listInvoicesPage,
-
-  /**
    * Xem trước số tiền phải thu (không ghi gì). payment-gateway dùng để biết
    * cần thu bao nhiêu trước khi tạo giao dịch VNPay/MoMo.
    */
