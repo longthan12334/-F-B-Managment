@@ -4,7 +4,7 @@
 const express = require('express');
 const userService = require('../application/user-service');
 const { requireAuth, requirePermission } = require('./auth-middleware');
-const { ok, created, paged, paginateArray, asyncHandler } = require('../../../shared/http');
+const { ok, created, paged, paginateOrAll, asyncHandler } = require('../../../shared/http');
 const { validateBody, validateParams } = require('../../../shared/validation');
 const { ALL_ROLES } = require('../domain/roles');
 
@@ -16,7 +16,7 @@ const idParam = validateParams({ id: { required: true, type: 'uuid' } });
 
 router.get('/', requirePermission('user.read'), asyncHandler(async (req, res) => {
   const all = await userService.list({ role: req.query.role });
-  const r = paginateArray(all, req.query);
+  const r = paginateOrAll(all, req.query);
   return paged(res, { ...r, message: `Danh sách nhân viên (${r.total})` });
 }));
 

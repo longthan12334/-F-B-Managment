@@ -19,7 +19,8 @@ class LogRepository {
     );
   }
 
-  async list({ from, to, action, module, entity, user_name, limit = 200 } = {}) {
+  /** Một trang nhật ký + tổng số khớp bộ lọc (T12-H8: trước đây trần 1.000 dòng). */
+  async list({ from, to, action, module, entity, user_name } = {}, { limit = 50, offset = 0 } = {}) {
     const conds = [];
     const params = [];
     if (from)      { params.push(from);                conds.push(`created_at >= $${params.length}`); }
@@ -28,12 +29,16 @@ class LogRepository {
     if (module)    { params.push(module);              conds.push(`module = $${params.length}`); }
     if (entity)    { params.push(entity);              conds.push(`entity = $${params.length}`); }
     if (user_name) { params.push(`%${user_name}%`);    conds.push(`user_name ILIKE $${params.length}`); }
-    params.push(Math.min(Number(limit) || 200, 1000));
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    return db.query(
-      `SELECT * FROM activity_logs ${where} ORDER BY created_at DESC LIMIT $${params.length}`,
-      params
-    );
+    const [rows, count] = await Promise.all([
+      db.query(
+        `SELECT * FROM activity_logs ${where} ORDER BY created_at DESC, id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+      db.queryOne(`SELECT COUNT(*)::int AS n FROM activity_logs ${where}`, params),
+    ]);
+    return { rows, total: count?.n || 0 };
   }
 
   /** Dòng thời gian của một thực thể (vd. toàn bộ thao tác trên một đơn). */

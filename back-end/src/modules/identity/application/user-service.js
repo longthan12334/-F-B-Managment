@@ -8,6 +8,7 @@ const { ROLES } = require('../domain/roles');
 const { AppError } = require('../../../shared/errors');
 const EVENTS = require('../../../platform/events/event-names');
 const bus = require('../../../platform/events/event-bus');
+const realtime = require('../../../platform/realtime/realtime');
 
 const actorMeta = (actor) => ({ actor: actor?.full_name || null });
 
@@ -48,6 +49,13 @@ async function update(id, patch, actor) {
   const updated = await users.update(id, patch);
   // Khoá tài khoản → thu hồi mọi phiên để người đó bị đăng xuất ngay
   if (disabling) await tokens.revokeAllForUser(id).catch(() => {});
+  // …và ngắt cả kết nối realtime đang mở (T12-H10): socket là "phiên thứ hai",
+  // không ngắt thì vẫn nhận đơn/doanh thu. Đổi vai trò cũng ngắt để client nối
+  // lại vào đúng phòng của vai trò mới (vai trò lấy từ CSDL lúc bắt tay).
+  const roleChanged = patch.role !== undefined && patch.role !== target.role;
+  if (disabling || roleChanged) {
+    realtime.disconnectUser(id, disabling ? 'ACCOUNT_DISABLED' : 'ROLE_CHANGED');
+  }
 
   bus.publish(EVENTS.USER_UPDATED, {
     actor_id: actor?.id, actor_name: actor?.full_name, user_id: id, changes: patch,
@@ -84,6 +92,7 @@ async function remove(id, actor) {
   }
 
   const removed = await users.remove(id);
+  realtime.disconnectUser(id, 'ACCOUNT_DELETED');
   bus.publish(EVENTS.USER_DELETED, {
     actor_id: actor?.id, actor_name: actor?.full_name, user_id: id, username: target.username,
   }, actorMeta(actor));
