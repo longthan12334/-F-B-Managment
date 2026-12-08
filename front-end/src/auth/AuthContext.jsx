@@ -5,6 +5,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { Api, AuthEvents, tokenStore } from '../api/client';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../components/Toast';
+import { disconnectSocket } from '../hooks/useSocket';
 
 const AuthCtx = createContext(null);
 
@@ -39,11 +40,16 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (username, password) => {
     const data = await Api.login(username, password);
+    // Bỏ socket của phiên trước (nếu còn) — các màn sau đăng nhập tạo socket
+    // mới bằng token của người vừa đăng nhập, đúng phòng vai trò (T12-H10)
+    disconnectSocket();
     setUser(data.user);
     return data.user;
   }, []);
 
   const logout = useCallback(async () => {
+    // Ngắt realtime trước: đăng xuất rồi thì không được nhận đơn/doanh thu nữa (T12-H10)
+    disconnectSocket();
     try { await Api.logout(); } catch (_) {}
     tokenStore.clear();
     setUser(null);

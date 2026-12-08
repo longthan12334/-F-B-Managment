@@ -210,10 +210,14 @@ function publishResult(event, t) {
 
 /** Thu ngân huỷ giao dịch đang chờ (khách đổi ý trả tiền mặt). */
 async function cancelPayment(id, actor) {
-  const t = await repo.findById(id);
-  if (!t) throw AppError.notFound('Giao dịch không tồn tại');
-  if (t.status !== STATUS.PENDING) throw AppError.conflict(`Giao dịch đang ở trạng thái "${domain.STATUS_LABELS[t.status]}", không huỷ được.`);
-  const updated = await repo.markResult(id, { status: STATUS.CANCELLED, failure_reason: `Huỷ bởi ${actor?.full_name || 'thu ngân'}` });
+  // Kiểm và đổi trạng thái trong MỘT câu lệnh (T12-L14): IPN vừa giành giao
+  // dịch, hoặc một lệnh huỷ khác vừa chạy, thì lệnh này nhận 409.
+  const updated = await repo.cancelIfPending(id, { failure_reason: `Huỷ bởi ${actor?.full_name || 'thu ngân'}` });
+  if (!updated) {
+    const t = await repo.findById(id);
+    if (!t) throw AppError.notFound('Giao dịch không tồn tại');
+    throw AppError.conflict(`Giao dịch đang ở trạng thái "${domain.STATUS_LABELS[t.status]}", không huỷ được.`);
+  }
   publishResult(EVENTS.PAYMENT_FAILED, updated);
   return domain.toView(updated);
 }

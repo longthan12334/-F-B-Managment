@@ -87,6 +87,20 @@ class PaymentRepository {
     );
   }
 
+  /**
+   * Huỷ giao dịch CHỈ khi còn đang chờ — một câu UPDATE có điều kiện (T12-L14).
+   * Trước đây đọc trạng thái rồi markResult vô điều kiện: IPN "đã trả tiền" giành
+   * giao dịch xen vào giữa thì vẫn bị ghi đè thành 'cancelled', hai lệnh huỷ cùng
+   * lúc cùng thành công. Trả null nếu giao dịch không còn 'pending'.
+   */
+  async cancelIfPending(id, { failure_reason }) {
+    return db.queryOne(
+      `UPDATE payment_transactions SET status = 'cancelled', failure_reason = $2, updated_at = NOW()
+       WHERE id = $1 AND status = 'pending' RETURNING *`,
+      [id, failure_reason || null]
+    );
+  }
+
   /** Chỉ đánh dấu thất bại khi còn đang chờ (không ghi đè kết quả thành công). */
   async failIfPending(ref, { failure_reason, provider_payload }) {
     return db.queryOne(
