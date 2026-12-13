@@ -207,7 +207,18 @@ export const Api = {
   },
   refresh: () => _doRefresh(),
   me:      () => request('/auth/me'),
-  logout:  () => request('/auth/logout', { method:'POST' }).catch(()=>{}),
+  // T12-M15: phải gửi refresh_token thì server mới thu hồi được nó; nếu không,
+  // ai giữ bản sao token vẫn refresh được tới 30 ngày sau khi đã đăng xuất.
+  logout: async () => {
+    const sent = _cache.refresh;
+    await request('/auth/logout', { method:'POST', body:{ refresh_token: sent || undefined } }).catch(()=>{});
+    // Access token hết hạn → request() tự refresh (token cũ bị xoay thành token mới)
+    // rồi gửi lại đúng body cũ → token mới chưa bị thu hồi: thu hồi nốt.
+    const rotated = _cache.refresh;
+    if (rotated && rotated !== sent) {
+      await request('/auth/logout', { method:'POST', body:{ refresh_token: rotated } }).catch(()=>{});
+    }
+  },
   // Users
   listUsers: () => request('/users'),
   // Menu

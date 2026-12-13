@@ -811,6 +811,23 @@ async function main() {
     cancelLate.status === 200 && lateFinal?.status === 'succeeded' && Boolean(lateFinal?.invoice_code),
     `huỷ ${cancelLate.status}, cuối ${lateFinal?.status}, hoá đơn ${lateFinal?.invoice_code || '-'}`);
 
+  // ─── R. Đăng xuất thu hồi refresh token (T12-M15) ────────────────────────
+  // Web/mobile từng gọi /auth/logout không kèm body → server không biết thu hồi
+  // token nào → refresh token cũ vẫn dùng được 30 ngày. Client nay gửi
+  // { refresh_token }; ở đây giữ hợp đồng phía server mà client dựa vào.
+  section('R. Đăng xuất thu hồi refresh token (T12-M15)');
+  const devA = await login('waiter');
+  const devB = await login('waiter');
+  const out = await api('POST', '/api/auth/logout', { token: devA?.token, body: { refresh_token: devA?.refresh_token } });
+  // Kiểm thiết bị B TRƯỚC: dùng lại token đã thu hồi bị coi là token replay (H5)
+  // → server thu hồi mọi phiên của tài khoản, kể cả của B.
+  const otherDev = await api('POST', '/api/auth/refresh', { body: { refresh_token: devB?.refresh_token } });
+  check('M15: thiết bị khác của cùng tài khoản không bị đăng xuất theo', otherDev.status === 200, `nhận ${otherDev.status}`);
+  const afterOut = await api('POST', '/api/auth/refresh', { body: { refresh_token: devA?.refresh_token } });
+  check('M15: đăng xuất kèm refresh_token → token đó không làm mới được nữa',
+    out.status === 200 && afterOut.status === 401 && afterOut.body?.error?.code === 'REFRESH_INVALID',
+    `logout ${out.status}, refresh ${afterOut.status} ${afterOut.body?.error?.code}`);
+
   finish();
 }
 
