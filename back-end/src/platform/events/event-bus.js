@@ -1,26 +1,6 @@
 // =============================================================================
 //  PLATFORM — Event Bus nội tiến trình (In-Process Domain Events)
 // -----------------------------------------------------------------------------
-//  Đây là "xương sống" tách rời (decoupling) của Modular Monolith.
-//
-//  Vấn đề: module `ordering` khi tạo đơn cần (1) ghi nhật ký, (2) đẩy realtime,
-//  (3) cập nhật thống kê. Nếu gọi trực tiếp → ordering phụ thuộc cứng vào
-//  auditing/realtime/analytics, phá vỡ ranh giới module.
-//
-//  Cách làm: ordering chỉ `publish('ordering.order.created', payload)`. Các
-//  module khác tự `subscribe` ở bước khởi động. Ordering không biết ai nghe.
-//
-//  Quy ước tên sự kiện:  <module>.<đối tượng>.<hành động ở thì quá khứ>
-//      ordering.order.created      billing.invoice.issued
-//      ordering.order.cancelled    guest.request.submitted
-//
-//  Lưu ý về giao dịch: handler chạy BẤT ĐỒNG BỘ sau khi transaction đã commit
-//  (publish được gọi ở application layer sau commit). Handler lỗi KHÔNG làm
-//  hỏng luồng chính — chỉ ghi log. Đây là đánh đổi có chủ đích: nhật ký hay
-//  realtime hỏng không được phép làm hỏng việc tạo đơn.
-//
-//  Khi cần tách thành microservice: thay thân hàm publish bằng một message
-//  broker (RabbitMQ/Kafka) — chữ ký hàm và nơi gọi giữ nguyên.
 // =============================================================================
 const log = require('../../shared/logger').child('events');
 

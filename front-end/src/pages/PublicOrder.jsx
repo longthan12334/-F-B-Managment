@@ -6,7 +6,9 @@
 //    1. THỰC ĐƠN  — chọn món, thêm vào giỏ
 //    2. GIỎ HÀNG  — xem lại, ghi chú, gửi cho nhà hàng
 //    3. ĐƠN CỦA TÔI — LỊCH SỬ ĐẶT MÓN kèm trạng thái xác nhận từng món
-//                     (đây là phần giảng viên nhận xét còn thiếu)
+//                     (đây là phần giảng viên nhận xét còn thiếu), cộng "Món
+//                     khác trên bàn" (nhân viên thêm / khách khác gọi) và tổng
+//                     cả bàn do server tính
 //
 //  Luồng phiên:
 //    Mở trang → có token cũ còn hiệu lực? → dùng lại, hiện ngay lịch sử
@@ -14,8 +16,9 @@
 //                                          bấm "Bắt đầu gọi món" để mở phiên
 //
 //  Thời gian thực: khách kết nối Socket.IO bằng guest token, vào phòng riêng
-//  `guest:<sid>`. Khi nhân viên duyệt/từ chối, trạng thái tự đổi không cần
-//  tải lại trang.
+//  `guest:<sid>`. Khi nhân viên duyệt/từ chối, hoặc đơn của bàn đổi (nhân viên
+//  thêm/sửa/huỷ món, bếp phục vụ, khách khác gọi — `guest:table-order-changed`),
+//  trang tự cập nhật không cần tải lại.
 // =============================================================================
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -34,6 +37,12 @@ const ITEM_STATUS = {
   served:          { label: 'Đã phục vụ',   cls: 'bg-teal-100 text-teal-800',       Icon: ChefHat },
   rejected:        { label: 'Hết món',      cls: 'bg-red-100 text-red-700',         Icon: XCircle },
   cancelled:       { label: 'Đã huỷ',       cls: 'bg-slate-200 text-slate-600',     Icon: XCircle },
+};
+
+// Nguồn của món không do chính khách này gọi (table_order.other_items)
+const OTHER_SOURCE = {
+  staff: 'Nhân viên thêm',
+  qr:    'Khách khác gọi',
 };
 
 const REQUEST_STATUS = {
@@ -204,9 +213,21 @@ export default function PublicOrder() {
       loadHistory(true);
     });
 
+    // Đơn của bàn đổi (nhân viên thêm/sửa/huỷ món, bếp phục vụ, khách khác gọi):
+    // tải lại "Đơn của tôi". Gom các tín hiệu đến dồn dập thành một lần tải.
+    let refreshTimer = null;
+    sock.on('guest:table-order-changed', () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => loadHistory(true), 300);
+    });
+
     sock.on('invoice:paid', () => notify('Đã thanh toán xong. Hẹn gặp lại quý khách!'));
 
-    return () => { try { sock.disconnect(); } catch { /* ignore */ } socketRef.current = null; };
+    return () => {
+      clearTimeout(refreshTimer);
+      try { sock.disconnect(); } catch { /* ignore */ }
+      socketRef.current = null;
+    };
   }, [token, loadHistory, notify]);
 
   // ─── Mở phiên mới ─────────────────────────────────────────────────────────
@@ -355,6 +376,11 @@ export default function PublicOrder() {
 
   // ── Giao diện chính ───────────────────────────────────────────────────────
   const summary = history?.summary;
+  // Đơn đang mở của cả bàn: tổng do server tính (món đã xác nhận của mọi người,
+  // kể cả món nhân viên thêm) và các món không do khách này gọi.
+  const tableOrder = history?.table_order || null;
+  const otherItems = tableOrder?.other_items || [];
+  const headerTotal = tableOrder ? tableOrder.total_amount : (summary?.confirmed_amount || 0);
 
   return (
     <div className="min-h-screen bg-surface pb-24">
@@ -368,15 +394,12 @@ export default function PublicOrder() {
             <h1 className="text-lg font-bold leading-tight">{session?.table_code || table?.code}</h1>
           </div>
           <div className="text-right">
-            {summary?.has_pending ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-amber-950 px-2.5 py-1 text-[11px] font-bold">
-                <Clock3 size={12} /> {fmtVnd(summary.pending_amount)} chờ duyệt
+            <p className="text-[11px] text-white/70">{tableOrder ? 'Tạm tính cả bàn' : 'Tạm tính'}</p>
+            <p className="text-base font-bold">{fmtVnd(headerTotal)}</p>
+            {summary?.has_pending && (
+              <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-400 text-amber-950 px-2 py-0.5 text-[10px] font-bold">
+                <Clock3 size={11} /> {fmtVnd(summary.pending_amount)} chờ duyệt
               </span>
-            ) : (
-              <>
-                <p className="text-[11px] text-white/70">Tạm tính</p>
-                <p className="text-base font-bold">{fmtVnd(summary?.confirmed_amount || 0)}</p>
-              </>
             )}
           </div>
         </div>
@@ -560,6 +583,12 @@ export default function PublicOrder() {
                     </dd>
                   </div>
                 </dl>
+                {tableOrder && (
+                  <div className="mt-3 flex items-center justify-between rounded-xl bg-surface-low px-3 py-2.5 text-sm">
+                    <span className="font-semibold text-muted">Tổng cả bàn (tạm tính)</span>
+                    <span className="font-bold text-on-surface">{fmtVnd(tableOrder.total_amount)}</span>
+                  </div>
+                )}
                 <p className="mt-3 text-[11px] text-muted">
                   Số tiền này là tạm tính, chưa gồm VAT và khuyến mãi. Hoá đơn cuối cùng do thu ngân lập.
                 </p>
@@ -613,6 +642,31 @@ export default function PublicOrder() {
                   </li>
                 )}
               </ul>
+
+              {/* Món trên bàn không do khách này gọi: nhân viên/thu ngân thêm
+                  hoặc khách khác cùng bàn gọi. Chỉ có tên, số lượng, trạng thái. */}
+              {otherItems.length > 0 && (
+                <section className="card p-4 mt-3">
+                  <h3 className="font-bold text-on-surface">Món khác trên bàn</h3>
+                  <p className="text-[11px] text-muted mt-0.5">
+                    Món nhân viên thêm và món khách khác cùng bàn gọi. Món đã xác nhận được tính vào tổng cả bàn.
+                  </p>
+                  <ul className="mt-3 space-y-1.5">
+                    {otherItems.map((it, idx) => {
+                      const voided = it.status === 'rejected' || it.status === 'cancelled';
+                      return (
+                        <li key={idx} className="flex items-center justify-between gap-2 text-sm">
+                          <span className={`flex-1 min-w-0 truncate ${voided ? 'line-through text-muted' : ''}`}>
+                            {it.quantity}× {it.item_name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted">{OTHER_SOURCE[it.source] || 'Món khác'}</span>
+                          <ItemStatusChip status={it.status} />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
             </>
           )
         )}

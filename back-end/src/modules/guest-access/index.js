@@ -43,6 +43,7 @@ module.exports = {
   subscribes: [
     EVENTS.ORDER_ITEM_CONFIRMED, EVENTS.ORDER_ITEM_REJECTED,
     EVENTS.INVOICE_ISSUED, EVENTS.ORDER_CANCELLED,
+    EVENTS.ORDER_CREATED, EVENTS.ORDER_ITEMS_ADDED, EVENTS.ORDER_UPDATED, EVENTS.ORDER_ITEM_COOKING,
   ],
 
   contract,
@@ -64,9 +65,28 @@ module.exports = {
         reviewed_by_name: updated.reviewed_by_name,
       });
     };
+    // ── Đơn của bàn thay đổi → báo MỌI khách đang mở phiên ở bàn đó ───────
+    // Nhân viên/thu ngân thêm, sửa, xoá, huỷ món; bếp nấu/phục vụ; khách khác
+    // cùng bàn gửi món hoặc được duyệt. Trước đây khách chỉ được báo khi món
+    // CỦA CHÍNH MÌNH được duyệt, nên "Đơn của tôi" không thấy món nhân viên
+    // thêm cho tới khi tải lại trang. Tín hiệu không kèm dữ liệu: trang khách
+    // tự gọi lại GET /api/public/orders — nơi đã lọc những gì khách được thấy.
+    // Mất tín hiệu (bus fire-and-forget) thì khách vẫn còn nút "Làm mới".
+    const notifyTable = async (p) => {
+      if (!p?.table_id) return;
+      const sessionIds = await sessionService.activeSessionIdsForTable(p.table_id);
+      for (const sid of sessionIds) realtime.toGuest(sid, 'guest:table-order-changed', {});
+    };
+    for (const event of [
+      EVENTS.ORDER_CREATED, EVENTS.ORDER_ITEMS_ADDED, EVENTS.ORDER_UPDATED, EVENTS.ORDER_ITEM_COOKING,
+    ]) sub(event, notifyTable);
+
     const onReviewed = async (p) => {
-      if (!p.guest_request_id) return;
-      await syncAndNotify(p.guest_request_id, { id: p.reviewer_id, name: p.reviewer_name });
+      // Cập nhật lượt gọi món của khách trước, rồi mới báo cả bàn
+      if (p.guest_request_id) {
+        await syncAndNotify(p.guest_request_id, { id: p.reviewer_id, name: p.reviewer_name });
+      }
+      await notifyTable(p);
     };
     sub(EVENTS.ORDER_ITEM_CONFIRMED, onReviewed);
     sub(EVENTS.ORDER_ITEM_REJECTED, onReviewed);
