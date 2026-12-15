@@ -32,7 +32,7 @@ const api = async (m, p, o = {}) => {
   const guestSock = io(API, { transports:['websocket'], auth:{ guestToken: session.token } });
   await new Promise((res, rej) => { guestSock.on('connect', res); guestSock.on('connect_error', rej); });
   ok('Khách kết nối WebSocket bằng guest token', guestSock.connected);
-  ['guest:request-reviewed','guest:session-closed','invoice:paid']
+  ['guest:request-reviewed','guest:session-closed','invoice:paid','guest:table-order-changed']
     .forEach(e => guestSock.on(e, p => guestEvents.push([e, p])));
 
   // Reject unauthenticated socket
@@ -59,8 +59,26 @@ const api = async (m, p, o = {}) => {
   ok('Khách nhận được kết quả duyệt theo thời gian thực', Boolean(reviewed));
   ok('Sự kiện mang đúng trạng thái "confirmed"', reviewed?.[1]?.status === 'confirmed');
 
-  // Checkout → guest session closed event
+  // Nhân viên thêm món vào đơn của bàn → MỌI khách đang ngồi bàn đó được báo để
+  // "Đơn của tôi" tự tải lại (trước đây không có sự kiện nào → khách không thấy món)
+  const session2 = (await api('POST', `/api/public/session/${free.qr_slug}`, { body:{ display_name:'Anh Minh' } })).body.data;
+  const guest2Events = [];
+  const guest2Sock = io(API, { transports:['websocket'], auth:{ guestToken: session2.token } });
+  await new Promise((res, rej) => { guest2Sock.on('connect', res); guest2Sock.on('connect_error', rej); });
+  guest2Sock.on('guest:table-order-changed', p => guest2Events.push(p));
   const order = (await api('GET', `/api/orders/by-table/${free.id}`, { token: admin.token })).body.data;
+  const changedBefore = guestEvents.filter(([e]) => e === 'guest:table-order-changed').length;
+  const added = await api('POST', `/api/orders/${order.id}/items`, { token: admin.token,
+    body: { items: [{ menu_item_id: (menu.items[1] || menu.items[0]).id, quantity: 1 }] } });
+  await new Promise(r => setTimeout(r, 800));
+  const changed = guestEvents.filter(([e]) => e === 'guest:table-order-changed').slice(changedBefore);
+  ok('Nhân viên thêm món → cả hai khách cùng bàn nhận guest:table-order-changed',
+    added.status === 200 && changed.length > 0 && guest2Events.length > 0);
+  ok('Tín hiệu đổi đơn không kèm dữ liệu đơn (khách tự tải lại qua API đã lọc)',
+    changed.every(([, p]) => Object.keys(p || {}).join() === 'at'));
+  guest2Sock.close();
+
+  // Checkout → guest session closed event
   await api('POST', '/api/invoices', { token: admin.token,
     body: { order_id: order.id, cashier_name:'Admin', payment_method:'cash' } });
   await new Promise(r => setTimeout(r, 1200));

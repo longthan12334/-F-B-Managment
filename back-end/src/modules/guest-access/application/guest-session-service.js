@@ -167,7 +167,14 @@ async function listSessionsForTable(tableId) {
   return rows.map(domain.toStaffView);
 }
 
+/** ID các phiên khách còn hiệu lực của một bàn — để báo realtime cho cả bàn. */
+async function activeSessionIdsForTable(tableId) {
+  const rows = await repo.listSessionsForTable(tableId, { activeOnly: true });
+  return rows.map((s) => s.id);
+}
+
 module.exports = {
   resolveTableFromQr, startSession, tryResume, authenticate, verifyTokenForSocket,
   updateProfile, closeSession, closeSessionsForTable, listSessionsForTable,
+  activeSessionIdsForTable,
 };
